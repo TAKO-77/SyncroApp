@@ -869,6 +869,21 @@ test('a daily reminder repeats at its time up to and including the final day', (
   assert.equal(lastOccurrence(r, '2026-12-25T12:00'), '2026-11-04T09:00')
 })
 
+test('an hourly reminder steps across midnight and stops after the final day', () => {
+  const r = reminder({ time: '22:00', repeat: 'hourly', every: 3, until: '2026-11-03' })
+  assert.equal(occurrenceAfter(r, ''), '2026-11-02T22:00')
+  assert.equal(occurrenceAfter(r, '2026-11-02T22:00'), '2026-11-03T01:00')
+  assert.equal(occurrenceAfter(r, '2026-11-03T22:00'), null)
+  assert.equal(lastOccurrence(r, '2026-11-02T21:59'), null)
+  assert.equal(lastOccurrence(r, '2026-11-03T03:59'), '2026-11-03T01:00')
+  assert.equal(lastOccurrence(r, '2026-12-01T00:00'), '2026-11-03T22:00')
+  const d = base(); d.reminders = [r]
+  assert.deepEqual(fromRows(toRows(d), base()).reminders, [r])
+  assert.ok(readFileSync(new URL('../supabase/migrations/20261214000000_hourly_reminders.sql', import.meta.url), 'utf8').includes("'hourly'"))
+  applyReminderEdit(r, { title: 'Teste', date: r.date, time: r.time, repeat: 'daily', lead: '', until: r.until }, '2026-11-02')
+  assert.equal(r.every, undefined, 'only an hourly reminder keeps the hours')
+})
+
 test('a weekly reminder keeps its weekday and stops at the final day, across a month end', () => {
   const r = reminder({ date: '2026-11-23', repeat: 'weekly', until: '2026-12-10' })
   assert.equal(occurrenceAfter(r, '2026-11-24T00:00'), '2026-11-30T09:00')
@@ -1037,7 +1052,7 @@ test('after a gap only the latest notification comes, up to an hour late', () =>
   assert.deepEqual(alertsAt(both, '2026-11-20T14:00', '2026-11-20T15:05'), ['at'], 'the time, not an early warning already past')
 })
 
-const toRow = (r: ReminderItem): ReminderRow => ({ id: r.id, title: r.title, date: r.date, time: r.time, frequency: r.repeat, lead_time: r.lead, end_date: r.until || null, done_until: r.doneUntil })
+const toRow = (r: ReminderItem): ReminderRow => ({ id: r.id, title: r.title, date: r.date, time: r.time, frequency: r.repeat, every_hours: r.every ?? 0, lead_time: r.lead, end_date: r.until || null, done_until: r.doneUntil })
 const wallMinutes = (stamp: string) => Date.parse(stamp + 'Z') / 60000
 const wallStamp = (m: number) => new Date(m * 60000).toISOString().slice(0, 16)
 
@@ -1051,6 +1066,7 @@ test('Windows and the server send the same reminders, minute by minute', () => {
     reminder({ id: 'daily', date: '2026-11-02', time: '00:01', repeat: 'daily', until: '2026-11-08' }),
     reminder({ id: 'late', date: '2026-11-02', time: '23:59', repeat: 'daily', until: '2026-11-08', doneUntil: '2026-11-05T23:59' }),
     reminder({ id: 'weekly', date: '2026-11-02', time: '12:00', repeat: 'weekly', until: '2026-11-16' }),
+    reminder({ id: 'hourly', date: '2026-11-02', time: '22:30', repeat: 'hourly', every: 5, until: '2026-11-04', doneUntil: '2026-11-03T03:30' }),
     reminder({ id: 'done', date: '2026-11-05', time: '10:00', lead: '1h', doneUntil: '2026-11-05T10:00', doneAt: '2026-11-01' }),
   ]
   const from = wallMinutes('2026-11-01T00:00'), to = wallMinutes('2026-11-18T00:00')
@@ -1067,7 +1083,7 @@ test('Windows and the server send the same reminders, minute by minute', () => {
   assert.deepEqual([...seen.server].sort(), [...seen.windows].sort())
   assert.equal(seen.windows.size, sent, 'nothing fires twice')
   const count = (id: string) => [...seen.windows].filter(k => k.startsWith(`reminder:${id} `)).length
-  assert.deepEqual([count('plain'), count('week'), count('day'), count('hour'), count('ten'), count('daily'), count('late'), count('weekly'), count('done')], [1, 2, 2, 2, 2, 7, 3, 3, 0])
+  assert.deepEqual([count('plain'), count('week'), count('day'), count('hour'), count('ten'), count('daily'), count('late'), count('weekly'), count('done'), count('hourly')], [1, 2, 2, 2, 2, 7, 3, 3, 0, 8])
 })
 
 test('the server keeps retrying within its window and marks the occurrence for reminders_sent', () => {

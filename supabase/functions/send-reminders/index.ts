@@ -37,7 +37,7 @@ Deno.serve(async req => {
   // A week ahead for the earliest warning; repeating reminders started long ago, so their final day decides.
   const items: (ReminderRow & { user_id: string })[] = []
   for (let from = 0; ; from += PAGE) {
-    const { data, error: reminderError } = await db.from('reminders').select('id, user_id, title, date, time, frequency, lead_time, end_date, done_until')
+    const { data, error: reminderError } = await db.from('reminders').select('id, user_id, title, date, time, frequency, every_hours, lead_time, end_date, done_until')
       .eq('deleted', false).is('done_at', null).lte('date', day(9)).or(`date.gte.${day(-1)},end_date.gte.${day(-1)}`)
       .order('user_id').order('id').range(from, from + PAGE - 1)
     if (reminderError) return Response.json({ error: reminderError.message }, { status: 500 })

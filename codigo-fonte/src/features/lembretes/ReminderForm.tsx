@@ -10,7 +10,9 @@ import { toStamp } from '../../lib/dates'
 import { TASK_TITLE_MAX } from '../../lib/tasks'
 import type { ReminderItem, ReminderLead } from '../../types'
 
-export type ReminderFormValues = Pick<ReminderItem, 'title' | 'date' | 'time' | 'repeat' | 'lead' | 'until'>
+export type ReminderFormValues = Pick<ReminderItem, 'title' | 'date' | 'time' | 'repeat' | 'every' | 'lead' | 'until'>
+
+const HOURS = Array.from({ length: 23 }, (_, i) => String(i + 1))
 
 export function ReminderForm({ initial, onSave, onDelete, onClose }: { initial: ReminderFormValues; onSave: (values: ReminderFormValues) => void; onDelete?: () => void; onClose: () => void }) {
   const { t, lang } = useT()
@@ -36,9 +38,10 @@ export function ReminderForm({ initial, onSave, onDelete, onClose }: { initial: 
         <div className="seg"><button type="button" aria-pressed={!recurring} onClick={() => set({ repeat: 'none' })}>{t('lembretes.form.normal')}</button><button type="button" aria-pressed={recurring} onClick={() => { if (!recurring) set({ repeat: 'daily' }) }}>{t('lembretes.form.recurring')}</button><Glider /></div>
       </div>
       {recurring && <div className="w reminder-field" role="group" aria-label={t('lembretes.form.frequency')}><span>{t('lembretes.form.frequency')}</span>
-        <div className="seg"><button type="button" aria-pressed={form.repeat === 'daily'} onClick={() => set({ repeat: 'daily' })}>{t('lembretes.form.daily')}</button><button type="button" aria-pressed={form.repeat === 'weekly'} onClick={() => set({ repeat: 'weekly' })}>{t('lembretes.form.weekly')}</button><Glider /></div>
+        <div className="seg"><button type="button" aria-pressed={form.repeat === 'hourly'} onClick={() => set({ repeat: 'hourly', every: form.every || 2 })}>{t('lembretes.form.hourly')}</button><button type="button" aria-pressed={form.repeat === 'daily'} onClick={() => set({ repeat: 'daily' })}>{t('lembretes.form.daily')}</button><button type="button" aria-pressed={form.repeat === 'weekly'} onClick={() => set({ repeat: 'weekly' })}>{t('lembretes.form.weekly')}</button><Glider /></div>
         {form.repeat === 'weekly' && <small className="mu">{t('lembretes.form.weeklyHint')}</small>}
       </div>}
+      {form.repeat === 'hourly' && <label className="w">{t('lembretes.form.every')}<Select<string> value={String(form.every || 2)} onChange={value => set({ every: Number(value) })} options={HOURS.map(value => ({ value, label: `${value} h` }))} /></label>}
       <label>{recurring ? t('lembretes.form.startDate') : t('lembretes.form.date')}<DatePicker value={form.date} required min={firstDay} onChange={date => set({ date })} /></label>
       <label>{t('lembretes.form.time')}<TimePicker value={form.time} required onChange={time => set({ time })} /></label>
       {recurring

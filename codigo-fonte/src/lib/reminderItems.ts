@@ -12,20 +12,25 @@ export const LEADS: ReminderLead[] = ['', '1w', '1d', '1h', '10m']
 /** Name of an early warning in a language. */
 export const leadLabel = (lead: ReminderLead, lang: Language = 'pt-PT') => translator(lang).t(`lembretes.lead.${lead || 'none'}` as 'lembretes.lead.none')
 
-type Schedule = Pick<ReminderItem, 'date' | 'time' | 'repeat' | 'until'>
+type Schedule = Pick<ReminderItem, 'date' | 'time' | 'repeat' | 'every' | 'until'>
 
 const at = (day: string, time: string) => `${day}T${time}`
-const stepOf = (r: Schedule) => r.repeat === 'daily' ? 1 : 7
+/** Minutes between two occurrences of a repeating reminder. */
+const stepOf = (r: Schedule) => r.repeat === 'hourly' ? (r.every || 1) * 60 : r.repeat === 'daily' ? 1440 : 7 * 1440
+const stampMinutes = (s: string) => dayIndex(s.slice(0, 10)) * 1440 + mins(s.slice(11, 16))
+/** The occurrence `n` steps after the first one, on the wall clock. */
+function nth(r: Schedule, n: number) {
+  const total = mins(r.time) + n * stepOf(r), days = Math.floor(total / 1440)
+  return at(addDays(r.date, days), hm(total - days * 1440))
+}
 
 /** The first occurrence after `after`, or null when none is left. An empty `after` gives the first occurrence. */
 export function occurrenceAfter(r: Schedule, after: string): string | null {
   const first = at(r.date, r.time)
   if (!after || first > after) return first
   if (r.repeat === 'none') return null
-  const step = stepOf(r)
-  let day = addDays(r.date, Math.ceil((dayIndex(after.slice(0, 10)) - dayIndex(r.date)) / step) * step)
-  if (at(day, r.time) <= after) day = addDays(day, step)
-  return r.until && day <= r.until ? at(day, r.time) : null
+  const next = nth(r, Math.floor((stampMinutes(after) - stampMinutes(first)) / stepOf(r)) + 1)
+  return r.until && next.slice(0, 10) <= r.until ? next : null
 }
 
 /** The latest occurrence that has already arrived, or null before the first. */
@@ -33,9 +38,8 @@ export function lastOccurrence(r: Schedule, now: string): string | null {
   const first = at(r.date, r.time)
   if (first > now) return null
   if (r.repeat === 'none') return first
-  const step = stepOf(r), limit = r.until && r.until < now.slice(0, 10) ? r.until : now.slice(0, 10)
-  const day = addDays(r.date, Math.floor((dayIndex(limit) - dayIndex(r.date)) / step) * step)
-  return at(day, r.time) <= now ? at(day, r.time) : at(addDays(day, -step), r.time)
+  const end = at(r.until, '23:59'), limit = r.until && end < now ? end : now
+  return nth(r, Math.floor((stampMinutes(limit) - stampMinutes(first)) / stepOf(r)))
 }
 
 export interface ReminderStatus {
@@ -82,7 +86,6 @@ const leadMoment = (r: Pick<ReminderItem, 'date' | 'time'>, lead: Exclude<Remind
 }
 
 const LATE_LIMIT_MINUTES = 60
-const stampMinutes = (s: string) => dayIndex(s.slice(0, 10)) * 1440 + mins(s.slice(11, 16))
 
 /**
  * Notifications whose moment fell after `since` and up to `now`, both as stamps. Each one fires once, and after a gap
@@ -125,9 +128,10 @@ export function reminderError(r: Pick<ReminderItem, 'title' | 'date' | 'time' | 
  * Applies the form to a reminder. Moving a one-off reminder makes it pending again; a repeating one keeps
  * what was concluded, otherwise every past occurrence would come back as late.
  */
-export function applyReminderEdit(r: ReminderItem, form: Pick<ReminderItem, 'title' | 'date' | 'time' | 'repeat' | 'lead' | 'until'>, today: string) {
+export function applyReminderEdit(r: ReminderItem, form: Pick<ReminderItem, 'title' | 'date' | 'time' | 'repeat' | 'every' | 'lead' | 'until'>, today: string) {
   const moved = r.date !== form.date || r.time !== form.time || r.repeat !== form.repeat
   Object.assign(r, form, { title: form.title.trim(), lead: form.repeat === 'none' ? form.lead : '', until: form.repeat === 'none' ? '' : form.until })
+  if (r.repeat !== 'hourly') delete r.every
   if (moved && r.repeat === 'none') r.doneUntil = ''
   r.doneAt = r.doneUntil && !occurrenceAfter(r, r.doneUntil) ? r.doneAt || today : ''
 }

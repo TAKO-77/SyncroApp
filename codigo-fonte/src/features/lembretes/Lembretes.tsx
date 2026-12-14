@@ -61,9 +61,9 @@ export function Lembretes() {
       const finishing = completing.includes(r.id)
       return <div key={r.id} className="tk-group"><div className={'tk reminder' + (status.done ? ' dn' : '') + (finishing ? ' completing' : '')} style={{ ['--c' as string]: status.late ? 'var(--error)' : 'var(--ac-fill)' }}>
         <span className="rc-wrap"><input className="rc" type="checkbox" checked={status.done || finishing} aria-label={t('lembretes.doneAria')} onChange={e => toggle(r, status.at, e.target.checked, e.currentTarget.closest<HTMLElement>('.tk'))} /></span>
-        <span className="tt2" onClick={() => setForm({ id: r.id, values: { title: r.title, date: r.date, time: r.time, repeat: r.repeat, lead: r.lead, until: r.until } })}><span className="tt2-text">{r.title}</span></span>
+        <span className="tt2" onClick={() => setForm({ id: r.id, values: { title: r.title, date: r.date, time: r.time, repeat: r.repeat, every: r.every, lead: r.lead, until: r.until } })}><span className="tt2-text">{r.title}</span></span>
         <span className="tk-meta">
-          {r.repeat !== 'none' && <small className="tm">{t(r.repeat === 'daily' ? 'lembretes.untilDaily' : 'lembretes.untilWeekly', { date: shortDay(r.until) })}</small>}
+          {r.repeat !== 'none' && <small className="tm">{t(r.repeat === 'hourly' ? 'lembretes.untilHourly' : r.repeat === 'daily' ? 'lembretes.untilDaily' : 'lembretes.untilWeekly', { n: r.every ?? 1, date: shortDay(r.until) })}</small>}
           {r.lead && <small className="tm">{leadLabel(r.lead, lang)}</small>}
           <small className={'tm' + (status.late ? ' late' : '')}>{label(status.at, status.late)}</small>
         </span>

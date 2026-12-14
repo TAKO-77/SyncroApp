@@ -8,7 +8,7 @@ export const languageOf = (value: unknown): Language => LANGUAGES.includes(value
 
 export type ReminderKind = 'soon' | 'due' | '1w' | '1d' | '1h' | '10m' | 'at'
 export interface TaskRow { id: string; title: string; due: string; due_time: string }
-export interface ReminderRow { id: string; title: string; date: string; time: string; frequency: 'none' | 'daily' | 'weekly'; lead_time: '' | '1w' | '1d' | '1h' | '10m'; end_date: string | null; done_until: string }
+export interface ReminderRow { id: string; title: string; date: string; time: string; frequency: 'none' | 'hourly' | 'daily' | 'weekly'; every_hours?: number; lead_time: '' | '1w' | '1d' | '1h' | '10m'; end_date: string | null; done_until: string }
 export interface Reminder { taskId: string; kind: ReminderKind; title: string; time: string; due: string }
 
 /** The job runs every minute; a wider window covers a run that failed. `reminders_sent` stops repeats. */
@@ -55,11 +55,13 @@ export function reminderAlertsAt(rows: ReminderRow[], now: number): Reminder[] {
       if (r.lead_time && arrived(start + time - LEAD_MINUTES[r.lead_time])) alert(r.lead_time, r.date)
       continue
     }
-    const step = (r.frequency === 'daily' ? 1 : 7) * 1440, last = r.end_date ? dayMinutes(r.end_date) : -Infinity
-    // The window can reach back across midnight.
-    for (const day of [now - WINDOW_MINUTES, now].map(m => m - ((m % 1440) + 1440) % 1440).filter((d, i, all) => all.indexOf(d) === i)) {
-      if (day < start || day > last || (day - start) % step || day + time <= done) continue
-      if (arrived(day + time)) alert('at', new Date(day * 60000).toISOString().slice(0, 10))
+    const step = r.frequency === 'hourly' ? (r.every_hours || 1) * 60 : (r.frequency === 'daily' ? 1 : 7) * 1440
+    const first = start + time, last = r.end_date ? dayMinutes(r.end_date) + 1439 : -Infinity
+    // Steps are longer than the window, so only the latest occurrence can be in it.
+    const n = Math.floor((Math.min(now, last) - first) / step), at = first + n * step
+    if (n >= 0 && at > done && arrived(at)) {
+      const stamp = new Date(at * 60000).toISOString()
+      out.push({ taskId: `reminder:${r.id}`, kind: 'at', title: r.title, time: stamp.slice(11, 16), due: stamp.slice(0, 10) })
     }
   }
   return out
