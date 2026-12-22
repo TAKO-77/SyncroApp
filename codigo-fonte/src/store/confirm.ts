@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-export interface ConfirmRequest { title: string; message?: string; confirmLabel?: string; danger?: boolean }
+export interface ConfirmRequest { title: string; message?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean }
 interface State { request: (ConfirmRequest & { resolve: (ok: boolean) => void }) | null }
 export const useConfirm = create<State>(() => ({ request: null }))
 

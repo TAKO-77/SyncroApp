@@ -28,7 +28,10 @@ const category = z.object({ id: z.string(), name: z.string(), color: z.string().
 const schema = z.object({
   ev: z.array(item).default([]),
   tasks: z.array(item).default([]),
-  workspaces: z.array(z.object({ id: z.string(), name: z.string() })).default([{ id: 'geral', name: 'Geral' }]),
+  workspaces: z.array(z.object({
+    id: z.string(), name: z.string(),
+    shared: z.object({ ownerId: z.string(), members: z.array(z.object({ id: z.string(), name: z.string() })) }).optional(),
+  })).default([{ id: 'geral', name: 'Geral' }]),
   fin: z.array(item).default([]),
   days: z.array(item).default([]),
   cats: z.array(category).default(DEFAULT_CATS),
@@ -42,7 +45,7 @@ const schema = z.object({
   name: z.string().optional(),
   photo: z.string().max(200000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/).optional(),
   reset: z.string().max(32).catch(''),
-  notes: z.array(z.object({ id: z.string(), workspaceId: z.string(), text: z.string().max(NOTE_TEXT_MAX) })).default([]),
+  notes: z.array(z.object({ id: z.string(), workspaceId: z.string(), text: z.string().max(NOTE_TEXT_MAX), pos: z.number().optional() })).default([]),
   taskNotes: z.record(z.string(), z.string()).optional(),
   reminders: z.array(item).default([]),
   notifyTasks: z.boolean().default(true),

@@ -4,7 +4,7 @@ import { useStore } from '../../store/useStore'
 import { useT } from '../../lib/i18n/useT'
 import { Modal, uid, useIsPhone, useNow } from '../../components/common'
 import { useCompletion } from '../../components/useCompletion'
-import type { Effort, Priority, Task } from '../../types'
+import type { Effort, Priority, Task, WorkspaceNote } from '../../types'
 import { NoteCard } from './NoteCard'
 import { NoteGrid } from './NoteGrid'
 import { SubtaskList } from './SubtaskList'
@@ -15,7 +15,7 @@ import { DatePicker } from '../../components/DatePicker'
 import { TimePicker } from '../../components/TimePicker'
 import { confirmDialog } from '../../store/confirm'
 import { Select } from '../../components/Select'
-import { EFFORT_COLORS, LK, PC, PRIORITIES, TASK_TITLE_MAX, dueLabel, effortHint, effortLabel, markDone, newTask, nextPriority, priorityLabel, workspaceLabel } from '../../lib/tasks'
+import { EFFORT_COLORS, LK, PC, PRIORITIES, TASK_TITLE_MAX, applyTaskEdits, dueLabel, effortHint, effortLabel, markDone, newTask, nextPriority, priorityLabel, workspaceLabel } from '../../lib/tasks'
 import { dueForTime } from '../../lib/taskDue'
 import { hm, minuteOfDay, todayIso } from '../../lib/dates'
 import { readItem, writeJson } from '../../lib/storage'
@@ -38,29 +38,41 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   const newTaskInput = useRef<HTMLInputElement>(null)
   const [txt, setTxt] = useState(''); const [p, setP] = useState<Priority>('media'); const [du, setDu] = useState(''); const [duTime, setDuTime] = useState(''); const [effort, setEffort] = useState<Effort | ''>('')
   const [ed, setEd] = useState<Task | null>(null)
-  // The subtasks when the editor opened, to tell this edit apart from what a sync brings in meanwhile.
+  // The task and its subtasks when the editor opened, to tell this edit apart from what a sync brings in meanwhile.
+  const [edBase, setEdBase] = useState<Task | null>(null)
   const [edBaseSubtasks, setEdBaseSubtasks] = useState<SubtaskDraft[]>([])
   const [edSubtasks, setEdSubtasks] = useState<SubtaskDraft[]>([])
   const [edNewSubtask, setEdNewSubtask] = useState('')
   const { main, children } = splitSubtasks(data.tasks)
   const openEditor = (t: Task) => {
     const drafts = (children.get(t.id) ?? []).map(({ id, t: title, d }) => ({ id, t: title, d }))
-    setEd({ ...t }); setEdBaseSubtasks(drafts); setEdSubtasks(drafts); setEdNewSubtask('')
+    setEd({ ...t }); setEdBase({ ...t }); setEdBaseSubtasks(drafts); setEdSubtasks(drafts); setEdNewSubtask('')
   }
   // A subtask cannot have subtasks of its own, and it follows its main task's workspace.
-  const editingSubtask = !!ed && !main.some(t => t.id === ed.id)
-  const saveEditor = (e: FormEvent<HTMLFormElement>) => {
+  const editingSubtask = !!ed && !main.some(t => t.id === ed.id) && data.tasks.some(t => t.id === ed.id)
+  const saveEditor = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!ed) return
+    if (!ed || !edBase) return
     const v = ed.t.trim()
     if (!v) return
     if (hasBlankSubtask(edSubtasks) || taskNotesError(ed.n, lang)) { e.currentTarget.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(); return }
     // A title typed but not yet added is still something the user meant to keep.
     const drafts = addSubtaskDraft(edSubtasks, edNewSubtask, uid('t')) ?? edSubtasks
+    if (!useStore.getState().data.tasks.some(t => t.id === ed.id)) {
+      // Deleted by another person or device while it was open here.
+      if (await confirmDialog({ title: tl('tarefas.gone.title'), message: tl('tarefas.gone.message'), confirmLabel: tl('tarefas.gone.recreate') })) update(d => {
+        const { pos: _pos, parentId: _parent, ...fields } = ed
+        const x: Task = { ...fields, id: uid('t'), t: v, workspaceId: d.workspaces.some(w => w.id === ed.workspaceId) ? ed.workspaceId : 'geral' }
+        d.tasks.push(x)
+        applySubtaskEdits(d, x, [], drafts.map((s, i) => ({ ...s, id: uid('t') + i })), today)
+      })
+      setEd(null)
+      return
+    }
     update(d => {
       const x = d.tasks.find(t => t.id === ed.id)
       if (!x) return
-      Object.assign(x, { ...ed, t: v })
+      applyTaskEdits(x, edBase, { ...ed, t: v })
       if (!editingSubtask) applySubtaskEdits(d, x, edBaseSubtasks, drafts, today)
     })
     setEd(null)
@@ -75,7 +87,8 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   // Geral shows every workspace, so its custom order is kept apart from the order of data.tasks.
   const [geralOrder, setGeralOrder] = useState<string[] | null>(() => parseOrder(readItem(GERAL_ORDER_KEY)))
   useEffect(() => { if (geralOrder) writeJson(GERAL_ORDER_KEY, geralOrder) }, [geralOrder])
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
+  // The note as it was when its editor opened, to notice a change made elsewhere meanwhile.
+  const [editingNote, setEditingNote] = useState<WorkspaceNote | null>(null)
   // Tasks being ticked off play the completion animation before they leave the pending list.
   const { completing, start: startCompletion, cancel: cancelCompletion } = useCompletion(id => patch(id, x => markDone(x, true)))
   const toggleDone = (id: string, done: boolean) => {
@@ -125,8 +138,10 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   const workspaceName = workspace ? workspaceLabel(workspace, lang) : tl('tarefas.workspace.geral')
   const sortBy = sorts[activeWorkspaceId] ?? oldSort
   const setSort = (sort: SortBy) => setSorts(map => withSort(map, activeWorkspaceId, sort))
-  useEffect(() => setEditingNoteId(null), [activeWorkspaceId])
-  const notes = data.notes.filter(n => n.workspaceId === activeWorkspaceId)
+  useEffect(() => setEditingNote(null), [activeWorkspaceId])
+  const savedNotes = data.notes.filter(n => n.workspaceId === activeWorkspaceId)
+  // A note deleted elsewhere stays while it is being edited here, so the text typed is not lost.
+  const notes = editingNote?.workspaceId === activeWorkspaceId && !savedNotes.some(n => n.id === editingNote.id) ? [...savedNotes, editingNote] : savedNotes
   const scoped = workspace?.id === 'geral' ? main : main.filter(t => (t.workspaceId ?? 'geral') === workspace?.id)
   const nOpen = scoped.filter(t => !t.d).length
   const list = sortTasks((sortBy === 'custom' && activeWorkspaceId === 'geral' && geralOrder ? orderByIds(scoped, geralOrder) : scoped).filter(t => open ? !t.d : t.d), sortBy)
@@ -140,15 +155,24 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   }
   const deleteWorkspace = async (id: string) => {
     const target = data.workspaces.find(w => w.id === id)
-    if (!target || id === 'geral') return
+    if (!target || target.shared || id === 'geral') return
     if (!await confirmDialog({ title: tl('tarefas.workspace.deleteTitle', { name: target.name }), message: tl('tarefas.workspace.deleteMessage'), confirmLabel: tl('tarefas.workspace.deleteConfirm'), danger: true })) return
     update(d => { d.tasks.forEach(t => { if (t.workspaceId === id) t.workspaceId = 'geral' }); d.workspaces = d.workspaces.filter(w => w.id !== id); d.notes = d.notes.filter(n => n.workspaceId !== id) }); setSorts(map => withoutSort(map, id))
     setWorkspaceId('geral')
   }
   const add = (e: FormEvent) => { e.preventDefault(); const v = txt.trim(); if (!v) return; update(d => { d.tasks.push(newTask(uid('t'), { t: v, due: du, dueTime: duTime, p, effort, workspaceId: activeWorkspaceId })) }); setTxt(''); setDu(''); setDuTime(''); setEffort(''); setP('media'); setOpen(true) }
   const patch = (id: string, fn: (t: Task) => void) => update(d => { const t = d.tasks.find(x => x.id === id); if (t) fn(t) })
-  const addNote = () => { const id = uid('n'); update(d => { d.notes.push({ id, workspaceId: activeWorkspaceId, text: '' }) }); setEditingNoteId(id) }
+  const addNote = () => { const note = { id: uid('n'), workspaceId: activeWorkspaceId, text: '' }; update(d => { d.notes.push({ ...note }) }); setEditingNote(note) }
   const saveNote = (id: string, text: string) => update(d => { const n = d.notes.find(x => x.id === id); if (n) n.text = text })
+  /** Saves the open editor. When the note changed elsewhere, the user chooses which text stays; closing the question keeps both. */
+  const saveEditedNote = async (base: WorkspaceNote, text: string) => {
+    if (text === base.text) { setEditingNote(null); return }
+    const current = useStore.getState().data.notes.find(n => n.id === base.id)
+    if (current && (current.text === base.text || current.text === text)) saveNote(base.id, text)
+    else if (current && await confirmDialog({ title: tl('tarefas.notes.changedTitle'), message: tl('tarefas.notes.changedMessage'), confirmLabel: tl('tarefas.notes.replace'), cancelLabel: tl('tarefas.notes.keepBoth'), danger: true })) saveNote(base.id, text)
+    else if (text.trim()) update(d => { d.notes.push({ id: uid('n'), workspaceId: base.workspaceId, text }) })
+    setEditingNote(null)
+  }
   const deleteNote = (id: string) => update(d => { d.notes = d.notes.filter(n => n.id !== id) })
 
   const dueDate = <DatePicker value={du} aria-label={tl('tarefas.dueDate')} onChange={v => { setDu(v); if (!v) setDuTime('') }} className={phone ? undefined : 'auto'} />
@@ -161,7 +185,7 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
       {workspaceMenu && <div className="workspace-menu">
         {data.workspaces.map(w => <div className={'workspace-option' + (workspace?.id === w.id ? ' selected' : '')} key={w.id}>
           <button type="button" onClick={() => { setWorkspaceId(w.id); setWorkspaceMenu(false) }}><span className="workspace-option-icon">{w.id === 'geral' ? '▦' : '▣'}</span><span>{workspaceLabel(w, lang)}{w.id === 'geral' && <small>{tl('tarefas.workspace.all')}</small>}</span></button>
-          {w.id !== 'geral' && <button type="button" className="workspace-delete" aria-label={tl('tarefas.workspace.deleteAria', { name: w.name })} title={tl('tarefas.workspace.deleteHint')} onClick={() => void deleteWorkspace(w.id)}>×</button>}
+          {w.id !== 'geral' && !w.shared && <button type="button" className="workspace-delete" aria-label={tl('tarefas.workspace.deleteAria', { name: w.name })} title={tl('tarefas.workspace.deleteHint')} onClick={() => void deleteWorkspace(w.id)}>×</button>}
         </div>)}
         <form className="workspace-create" onSubmit={addWorkspace}><input value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} maxLength={32} placeholder={tl('tarefas.workspace.newName')} aria-label={tl('tarefas.workspace.newName')} required /><button className="btn pri" type="submit">{tl('tarefas.workspace.create')}</button></form>
       </div>}
@@ -197,16 +221,16 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
     </div>
     {activeWorkspaceId !== 'geral' && <div className="task-notes">
       <div className="task-notes-head"><label>{tl('tarefas.notes.title')}</label><button type="button" className="btn" onClick={addNote}>{tl('tarefas.notes.new')}</button></div>
-      {notes.length ? <NoteGrid>{notes.map(n => <NoteCard key={n.id} text={n.text} editing={editingNoteId === n.id}
-        onEdit={() => setEditingNoteId(n.id)}
-        onSave={text => { saveNote(n.id, text); if (editingNoteId === n.id) setEditingNoteId(null) }}
-        onCancel={() => { if (!n.text) deleteNote(n.id); setEditingNoteId(null) }}
+      {notes.length ? <NoteGrid>{notes.map(n => <NoteCard key={n.id} text={n.text} editing={editingNote?.id === n.id}
+        onEdit={() => setEditingNote({ ...n })}
+        onSave={text => { if (editingNote?.id === n.id) void saveEditedNote(editingNote, text); else saveNote(n.id, text) }}
+        onCancel={() => { if (!n.text) deleteNote(n.id); setEditingNote(null) }}
         onDelete={async () => { if (!n.text || await confirmDialog({ title: tl('tarefas.notes.deleteTitle'), message: tl('tarefas.notes.deleteMessage'), confirmLabel: tl('tarefas.delete'), danger: true })) deleteNote(n.id) }} />)}</NoteGrid>
         : <div className="task-notes-content"><span className="mu">{tl('tarefas.notes.none')}</span></div>}
       <small>{tl('tarefas.notes.independent', { name: workspaceName })}</small>
     </div>}
     {ed && <Modal title={editingSubtask ? tl('tarefas.edit.subtask') : tl('tarefas.edit.task')} onClose={() => setEd(null)}>
-      <form className="fgrid" onSubmit={saveEditor}>
+      <form className="fgrid" onSubmit={e => void saveEditor(e)}>
         <label className="w">{tl('tarefas.edit.name')}<input value={ed.t} required maxLength={TASK_TITLE_MAX} onChange={e => setEd({ ...ed, t: e.target.value })} /></label>
         {!editingSubtask && <SubtaskList subtasks={edSubtasks} onChange={setEdSubtasks} newTitle={edNewSubtask} onNewTitle={setEdNewSubtask} />}
         <label>{tl('tarefas.dueDate')}<DatePicker value={ed.due} onChange={due => setEd({ ...ed, due, dueTime: due ? ed.dueTime : '' })} /></label>

@@ -20,6 +20,7 @@ import { LogoFilter, useIsPhone, useNow, useArrowScroll } from './components/com
 import { SwipePager } from './components/SwipePager'
 import { cleanUpNoteImages } from './lib/noteImages'
 import { purgeExpired } from './lib/cleanup'
+import { useSync } from './lib/sync/engine'
 import { desktop } from './lib/desktop'
 import { noticeSection, startReminders } from './lib/notifications'
 import { refreshPush, takeOpenRequest } from './lib/push'
@@ -30,6 +31,9 @@ const syncroLogo = new URL('./assets/syncro-logo.png', import.meta.url).href
 
 const SECTIONS = [{ id: 'inicio', label: 'app.nav.inicio', icon: House }, { id: 'agenda', label: 'app.nav.agenda', icon: CalendarClock }, { id: 'calendario', label: 'app.nav.calendario', icon: CalendarDays }, { id: 'tarefas', label: 'app.nav.tarefas', icon: ListTodo }, { id: 'lembretes', label: 'app.nav.lembretes', icon: Bell }, { id: 'financas', label: 'app.nav.financas', icon: Wallet }, { id: 'perfil', label: 'app.nav.perfil', icon: UserRound }, { id: 'definicoes', label: 'app.nav.definicoes', icon: Settings }] as const satisfies readonly { id: string; label: MessageKey; icon: unknown }[]
 type Id = typeof SECTIONS[number]['id']
+
+// Completed tasks of shared workspaces are only cleaned up right after reading them from the server.
+const SHARED_FRESH_MS = 5 * 60 * 1000
 
 export default function App() {
   const { t, locale, days, shortDate } = useT()
@@ -47,15 +51,17 @@ export default function App() {
   const navSections = SECTIONS.filter(s => s.id !== 'definicoes' && s.id !== 'perfil' && !(phone && (s.id === 'calendario' || s.id === 'lembretes')))
   const isCurrent = (id: Id) => sec === id || (phone && ((id === 'agenda' && schedule) || (id === 'tarefas' && taskGroup)))
   useEffect(() => { setSidebarOpen(false) }, [sidebarAutoOpen])
+  const sharedReady = useSync(s => s.sharedAt !== null)
   useEffect(() => {
     const purge = () => {
+      const fresh = Date.now() - (useSync.getState().sharedAt ?? 0) < SHARED_FRESH_MS
       const { data: current, update: commit } = useStore.getState(), today = todayIso()
-      if (purgeExpired(structuredClone(current), today)) commit(d => { purgeExpired(d, today) })
+      if (purgeExpired(structuredClone(current), today, fresh)) commit(d => { purgeExpired(d, today, fresh) })
     }
     purge()
     const timer = setInterval(purge, 60 * 60 * 1000)
     return () => clearInterval(timer)
-  }, [])
+  }, [sharedReady])
   useEffect(() => {
     // Once per session, after start-up sync has had time to run.
     const timer = setTimeout(() => { const { data: current, history } = useStore.getState(); void cleanUpNoteImages([JSON.stringify(current.notes), ...history]).catch(() => undefined) }, 15000)

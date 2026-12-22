@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { TABLES, applyRemote, coalesce, diffRows, emptyRows, fromRows, mergeWithServer, toRows, type Rows, type SyncOp } from '../codigo-fonte/src/lib/sync/rows.ts'
+import { TABLES, applyRemote, applySharedPull, coalesce, diffRows, emptyRows, fromRows, heldDeletes, mergeWithServer, toRows, type Rows, type SyncOp } from '../codigo-fonte/src/lib/sync/rows.ts'
 import type { AppData } from '../codigo-fonte/src/types.ts'
 import { purgeExpired } from '../codigo-fonte/src/lib/cleanup.ts'
-import { LK, PRIORITIES, TASK_TITLE_MAX, dueLabel, effortLabel, markDone, priorityLabel, workspaceLabel } from '../codigo-fonte/src/lib/tasks.ts'
+import { keepShared, placeItems, placeShared, samePrivate } from '../codigo-fonte/src/lib/sync/shared.ts'
+import { LK, PRIORITIES, TASK_TITLE_MAX, applyTaskEdits, dueLabel, effortLabel, markDone, priorityLabel, workspaceLabel } from '../codigo-fonte/src/lib/tasks.ts'
 import { addMonths, monthGrid, ymAdd } from '../codigo-fonte/src/lib/dates.ts'
 import { eur, monthTotals, overallBalance } from '../codigo-fonte/src/lib/finance.ts'
 import { daysLeft, defaultEndTime, endTimeInvalid, specialBlocksOn, specialDayTime, upcomingSpecialDays, weekBars } from '../codigo-fonte/src/lib/specialDays.ts'
@@ -841,6 +842,157 @@ test('shared workspaces use the same limits as private ones', () => {
   assert.ok(notes.includes(`char_length(text) <= ${NOTE_TEXT_MAX}`))
   for (const p of PRIORITIES) assert.ok(tasks.includes(`'${p}'`), p)
   for (const e of LK) assert.ok(tasks.includes(`'${e}'`), e)
+})
+
+const WS = '11111111-1111-4111-8111-111111111111', WS2 = '22222222-2222-4222-8222-222222222222'
+/** The base document with a workspace shared with someone else. */
+const withShared = (): AppData => {
+  const d = base()
+  d.workspaces.push({ id: WS, name: 'Casa', shared: { ownerId: 'u1', members: [{ id: 'u1', name: 'Ana' }, { id: 'u2', name: 'Rui' }] } })
+  d.tasks.push({ id: 's1', t: 'Pão', due: '', p: 'media', d: false, effort: '', workspaceId: WS, pos: 1 }, { id: 's2', t: 'Leite', due: '2026-11-02', dueTime: '10:00', p: 'alta', d: false, effort: '', workspaceId: WS, pos: 2, notify: ['u2'] }, { id: 's3', t: 'Sal', due: '', p: 'media', d: false, effort: '', workspaceId: WS, pos: 3 })
+  d.notes.push({ id: 'sn', workspaceId: WS, text: 'Lista', pos: 0 })
+  return d
+}
+/** The uploads a change produces, as the store and the sync engine make them. */
+const opsOf = (prev: AppData, change: (d: AppData) => void) => { const next = clone(prev); change(next); placeShared(prev, next); return { next, ops: diffRows(toRows(prev), toRows(next)) } }
+
+test('shared content survives the rows and the loader, apart from the private tables', () => {
+  const d = withShared(), rows = toRows(d)
+  assert.deepEqual(fromRows(rows, d).tasks.slice(-3), d.tasks.slice(-3))
+  assert.deepEqual(fromRows(rows, d).notes.at(-1), d.notes.at(-1))
+  assert.deepEqual(parseAppData(clone(d))!.workspaces, d.workspaces)
+  assert.equal(parseAppData(clone(d))!.notes.at(-1)!.pos, 0)
+  assert.deepEqual({ ...rows, shared_tasks: {}, shared_notes: {} }, toRows(base()), 'the private rows are the same with or without shared content')
+})
+
+test('private and shared changes never upload each other', () => {
+  const d = withShared()
+  const own = opsOf(d, x => { x.tasks.unshift({ id: 't0', t: 'Nova', due: '', p: 'media', d: false, effort: '', workspaceId: 'geral' }) }).ops
+  assert.ok(own.every(op => op.table === 'tasks'))
+  const theirs = opsOf(d, x => { x.tasks = x.tasks.filter(t => t.id !== 's1') }).ops
+  assert.deepEqual(theirs.map(op => [op.table, op.id, op.deleted]), [['shared_tasks', `${WS}/s1`, true]], 'deleting one leaves the positions of the others')
+  const added = opsOf(d, x => { x.tasks.push({ id: 's4', t: 'Ovos', due: '', p: 'media', d: false, effort: '', workspaceId: WS }) }).ops
+  assert.deepEqual(added.map(op => [op.id, op.row.position, op.fields]), [[`${WS}/s4`, 4, undefined]])
+})
+
+test('dragging a shared task uploads only that task', () => {
+  const { next, ops } = opsOf(withShared(), x => { const [s3] = x.tasks.splice(x.tasks.findIndex(t => t.id === 's3'), 1); x.tasks.splice(x.tasks.findIndex(t => t.id === 's2'), 0, s3) })
+  assert.deepEqual(ops.map(op => [op.id, op.fields, op.row.position]), [[`${WS}/s3`, ['position'], 1.5]])
+  assert.deepEqual(fromRows(toRows(next), next).tasks.slice(-3).map(t => t.id), ['s1', 's3', 's2'])
+})
+
+test('positions always sort in the order of the list', () => {
+  const check = (items: { id: string; pos?: number }[]) => {
+    const order = items.map(x => x.id)
+    placeItems(items)
+    assert.deepEqual([...items].sort((a, b) => a.pos! - b.pos! || (a.id < b.id ? -1 : 1)).map(x => x.id), order)
+  }
+  check([]); check([{ id: 'a' }]); check([{ id: 'a' }, { id: 'b' }])
+  check([{ id: 'b' }, { id: 'a', pos: 0 }])
+  check([{ id: 'b', pos: 1 }, { id: 'a', pos: 1 }])
+  check([{ id: 'a', pos: 1 }, { id: 'x' }, { id: 'b', pos: 1 }])
+  check([{ id: 'a', pos: 1 }, { id: 'x' }, { id: 'b', pos: 1 + Number.EPSILON }])
+  const tied = [{ id: 'a', pos: 1 }, { id: 'b', pos: 1 }]
+  placeItems(tied)
+  assert.deepEqual(tied.map(x => x.pos), [1, 1], 'two people adding at once is already a valid order')
+  // Repeated drags to the same gap, and pseudo-random orders.
+  let list = Array.from({ length: 12 }, (_, i) => ({ id: String.fromCharCode(97 + i), pos: i as number | undefined }))
+  for (let i = 0; i < 300; i++) { const [x] = list.splice((i * 7) % list.length, 1); list.splice(1, 0, x); list = clone(list); check(list) }
+})
+
+test('moving a task between workspaces deletes the old one only after the new one is saved', () => {
+  const d = withShared()
+  const share = opsOf(d, x => { x.tasks.find(t => t.id === 't1')!.workspaceId = WS })
+  assert.equal(share.next.tasks.find(t => t.id === 't1')!.pos !== undefined, true)
+  assert.deepEqual([...heldDeletes(share.ops)], [['tasks:t1', `shared_tasks:${WS}/t1`]])
+  const back = opsOf(d, x => { x.tasks.find(t => t.id === 's2')!.workspaceId = 'geral' })
+  const moved = back.next.tasks.find(t => t.id === 's2')!
+  assert.ok(!('pos' in moved) && !('notify' in moved), 'a private task has no shared fields')
+  assert.deepEqual([...heldDeletes(back.ops)], [[`shared_tasks:${WS}/s2`, 'tasks:s2']])
+  const both = clone(d); both.workspaces.push({ id: WS2, name: 'Outro', shared: { ownerId: 'u1', members: [] } })
+  const across = opsOf(both, x => { x.tasks.find(t => t.id === 's2')!.workspaceId = WS2 })
+  assert.deepEqual([...heldDeletes(across.ops)], [[`shared_tasks:${WS}/s2`, `shared_tasks:${WS2}/s2`]])
+  assert.equal(across.next.tasks.find(t => t.id === 's2')!.notify, undefined, 'the chosen people may not be in the other workspace')
+  assert.equal(heldDeletes(opsOf(d, x => { x.tasks = x.tasks.filter(t => t.id !== 's1') }).ops).size, 0)
+})
+
+test('losing access removes the content instead of moving it to Geral', () => {
+  const d = withShared(), next = parseAppData(applySharedPull(d, d.workspaces.filter(w => !w.shared), [], new Set()))!
+  assert.deepEqual(next.tasks, base().tasks)
+  assert.deepEqual(next.notes, base().notes)
+  assert.ok(!next.workspaces.some(w => w.shared))
+})
+
+test('a full read drops what the server no longer has, except what waits to upload', () => {
+  const d = withShared(), rows = toRows(d)
+  const changes = [{ table: 'shared_tasks' as const, row: { ...rows.shared_tasks[`${WS}/s1`], title: 'Pão de centeio' } }]
+  const pull = (full: boolean, pending: string[] = []) => applySharedPull(d, d.workspaces, [{ id: WS, full, changes }], new Set(pending))
+  const ids = (x: AppData) => x.tasks.filter(t => t.workspaceId === WS).map(t => t.id)
+  assert.deepEqual(ids(pull(true)), ['s1'])
+  assert.deepEqual(pull(true).notes, base().notes)
+  assert.deepEqual(ids(pull(true, [`shared_tasks:${WS}/s3`])), ['s1', 's3'])
+  assert.deepEqual(ids(pull(false)), ['s1', 's2', 's3'])
+  assert.equal(pull(false).tasks.find(t => t.id === 's1')!.t, 'Pão de centeio')
+  assert.equal(pull(false, [`shared_tasks:${WS}/s1`]).tasks.find(t => t.id === 's1')!.t, 'Pão')
+})
+
+test('undo and backups leave shared workspaces as they are', () => {
+  const d = withShared(), old = base()
+  old.name = 'Antes'; old.tasks.push({ id: 's1', t: 'Cópia privada', due: '', p: 'media', d: false, workspaceId: 'geral' })
+  const kept = keepShared(d, old)
+  assert.equal(kept.name, 'Antes')
+  assert.deepEqual(kept.tasks.filter(t => t.workspaceId === WS), d.tasks.filter(t => t.workspaceId === WS))
+  assert.equal(kept.tasks.filter(t => t.id === 's1').length, 1)
+  assert.ok(diffRows(toRows(d), toRows(kept)).every(op => !op.table.startsWith('shared_')))
+  // A backup from an account with a shared workspace this one is not in.
+  const foreign = keepShared(base(), d)
+  assert.deepEqual(foreign.tasks, base().tasks)
+  assert.deepEqual(foreign.workspaces, base().workspaces)
+  assert.ok(samePrivate(d, opsOf(d, x => { x.tasks.at(-1)!.t = 'x' }).next))
+  assert.ok(!samePrivate(d, opsOf(d, x => { x.name = 'x' }).next))
+})
+
+test('undo keeps an item that was shared then and is private now', () => {
+  const before = withShared(), now = opsOf(before, x => { x.tasks.find(t => t.id === 's1')!.workspaceId = 'w1'; x.notes.find(n => n.id === 'sn')!.workspaceId = 'w1' }).next
+  const undone = keepShared(now, before)
+  assert.deepEqual(undone.tasks.filter(t => t.id === 's1').map(t => t.workspaceId), ['w1'])
+  assert.ok(diffRows(toRows(now), toRows(undone)).every(op => !op.deleted))
+  const older = clone(before); older.workspaces = older.workspaces.filter(w => w.id !== 'w1'); older.tasks = older.tasks.filter(t => t.workspaceId !== 'w1'); older.notes = older.notes.filter(n => n.workspaceId !== 'w1')
+  assert.equal(keepShared(now, older).tasks.find(t => t.id === 's1')!.workspaceId, 'geral', 'its workspace did not exist yet')
+})
+
+test('an item moved out of a shared workspace on another device appears in one step', () => {
+  const d = withShared(), rows = toRows(d)
+  const own = [{ table: 'tasks' as const, row: { ...rows.tasks.t2, id: 's1', title: 'Pão', workspace_id: 'geral' } }]
+  const gone = [{ table: 'shared_tasks' as const, row: { ...rows.shared_tasks[`${WS}/s1`], deleted: true } }]
+  const next = applySharedPull(d, d.workspaces, [{ id: WS, full: false, changes: gone }], new Set(), own)
+  assert.deepEqual(next.tasks.filter(t => t.id === 's1').map(t => t.workspaceId), ['geral'])
+})
+
+test('a private copy of a shared task stays hidden, so ids are never repeated', () => {
+  const d = withShared(), rows = toRows(d)
+  rows.tasks.s1 = { ...rows.tasks.t1, id: 's1', title: 'Cópia' }
+  assert.deepEqual(fromRows(rows, d).tasks.filter(t => t.id === 's1').map(t => t.workspaceId), [WS])
+})
+
+test('saving a task writes only the fields changed in the editor', () => {
+  const opened = withShared().tasks.find(t => t.id === 's2')!
+  const now = { ...opened, t: 'Leite magro', p: 'urgente' as const, pos: 9 }
+  applyTaskEdits(now, opened, { ...opened, n: 'Meio gordo', due: '2026-11-03' })
+  assert.deepEqual(now, { ...opened, t: 'Leite magro', p: 'urgente', pos: 9, n: 'Meio gordo', due: '2026-11-03' })
+  applyTaskEdits(now, opened, { ...opened, due: '', dueTime: '' })
+  assert.ok(!now.due && !now.dueTime)
+  applyTaskEdits(now, opened, { ...opened, d: true })
+  assert.ok(now.d && now.doneAt)
+})
+
+test('clean-up leaves shared tasks alone until they were just read from the server', () => {
+  const d = withShared(), s1 = d.tasks.find(t => t.id === 's1')!
+  Object.assign(s1, { d: true, doneAt: '2026-10-01' })
+  purgeExpired(d, '2026-10-21')
+  assert.ok(d.tasks.includes(s1))
+  purgeExpired(d, '2026-10-21', true)
+  assert.ok(!d.tasks.includes(s1))
 })
 
 const reminder = (over: Partial<ReminderItem> = {}): ReminderItem => ({ id: 'r', title: 'Teste', date: '2026-11-02', time: '09:00', repeat: 'none', lead: '', until: '', doneUntil: '', doneAt: '', ...over })

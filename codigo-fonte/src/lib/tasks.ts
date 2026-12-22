@@ -37,6 +37,21 @@ export function markDone(task: Task, done: boolean, today = todayIso()) {
   else delete task.doneAt
 }
 
+/**
+ * Writes to `task` only what changed between `base` (the task when its editor opened) and `edited`, so a
+ * change that arrived meanwhile to another field is kept. The day and its time limit go together.
+ */
+export function applyTaskEdits(task: Task, base: Task, edited: Task) {
+  const changed = (k: keyof Task) => (base[k] || undefined) !== (edited[k] || undefined)
+  if (changed('t')) task.t = edited.t
+  if (changed('p')) task.p = edited.p
+  if (changed('effort')) task.effort = edited.effort
+  if (changed('n')) task.n = edited.n
+  if (changed('workspaceId')) task.workspaceId = edited.workspaceId
+  if (changed('due') || changed('dueTime')) { task.due = edited.due; task.dueTime = edited.dueTime }
+  if (changed('d')) markDone(task, edited.d)
+}
+
 /** Label for a task's deadline and whether it is overdue. */
 export function dueLabel(task: Pick<Task, 'due' | 'dueTime'>, today: string, time: string, lang: Language = 'pt-PT'): [string, boolean] {
   const { t } = translator(lang), d = task.due, at = task.dueTime ? `, ${task.dueTime}` : ''

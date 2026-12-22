@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { AppData } from '../types'
 import { emptyData, parseAppData } from '../lib/schema'
+import { keepShared, placeShared, samePrivate } from '../lib/sync/shared'
 import { readFlag, readItem, writeItem } from '../lib/storage'
 
 // Data saved before accounts existed, kept under the key of the original HTML version.
@@ -44,8 +45,8 @@ interface Store {
   history: string[]
   /** Loads a user's data without queueing it for upload. */
   hydrate: (userId: string | null, d: AppData) => void
-  /** Replaces the data with what came from the server, without queueing it for upload. */
-  applyRemote: (d: AppData) => void
+  /** Replaces the data with what came from the server, without queueing it for upload. `keepHistory` when only shared content changed. */
+  applyRemote: (d: AppData, keepHistory?: boolean) => void
   update: (fn: (d: AppData) => void) => void
   replace: (d: AppData) => void
   undo: () => void
@@ -67,20 +68,24 @@ export const useStore = create<Store>((set, get) => {
     data: emptyData(),
     history: [],
     hydrate: (userId, d) => { persist(userId, d); set({ userId, data: d, history: [] }) },
-    applyRemote: d => { persist(get().userId, d); set({ data: d, history: [] }) },
+    applyRemote: (d, keepHistory) => { persist(get().userId, d); set(keepHistory ? { data: d } : { data: d, history: [] }) },
     update: fn => {
       const { data, history, userId } = get()
       const next = structuredClone(data)
       fn(next)
+      placeShared(data, next)
       persist(userId, next)
-      set({ data: next, history: [...history.slice(-29), JSON.stringify(data)] })
+      // Undo only restores private content, so a change to shared content alone is not a step.
+      const step = !data.workspaces.some(w => w.shared) || !samePrivate(data, next)
+      set({ data: next, history: step ? [...history.slice(-29), JSON.stringify(data)] : history })
       onCommit(data, next)
     },
-    replace: d => get().update(x => Object.assign(x, d)),
+    // A backup never changes shared workspaces: it would replace other people's content too.
+    replace: d => get().update(x => Object.assign(x, keepShared(x, d))),
     undo: () => {
       const { history, data, userId } = get()
       if (!history.length) return
-      const prev = JSON.parse(history[history.length - 1]) as AppData
+      const prev = keepShared(data, JSON.parse(history[history.length - 1]) as AppData)
       persist(userId, prev)
       set({ data: prev, history: history.slice(0, -1) })
       onCommit(data, prev)
