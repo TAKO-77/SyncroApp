@@ -19,6 +19,10 @@ import { useStore } from './store/useStore'
 import { LogoFilter, useIsPhone, useNow, useArrowScroll } from './components/common'
 import { SwipePager } from './components/SwipePager'
 import { cleanUpNoteImages } from './lib/noteImages'
+import { tidyShared } from './lib/sharing'
+import { confirmDialog, useConfirm } from './store/confirm'
+import { closeInvite, useInvite } from './store/invite'
+import { JoinWorkspace } from './features/tarefas/JoinWorkspace'
 import { purgeExpired } from './lib/cleanup'
 import { useSync } from './lib/sync/engine'
 import { desktop } from './lib/desktop'
@@ -36,7 +40,7 @@ type Id = typeof SECTIONS[number]['id']
 const SHARED_FRESH_MS = 5 * 60 * 1000
 
 export default function App() {
-  const { t, locale, days, shortDate } = useT()
+  const { t, tn, locale, days, shortDate } = useT()
   const [sec, setSec] = useState<Id>(() => takeOpenRequest() ?? 'inicio')
   const [anchor, setAnchor] = useState(todayIso())
   const [agendaView, setAgendaView] = useState<AgendaView>('week')
@@ -64,9 +68,18 @@ export default function App() {
   }, [sharedReady])
   useEffect(() => {
     // Once per session, after start-up sync has had time to run.
-    const timer = setTimeout(() => { const { data: current, history } = useStore.getState(); void cleanUpNoteImages([JSON.stringify(current.notes), ...history]).catch(() => undefined) }, 15000)
+    const timer = setTimeout(() => { void tidyShared().then(cleanUpNoteImages).catch(() => undefined) }, 15000)
     return () => clearTimeout(timer)
   }, [])
+  const invite = useInvite(s => s.code)
+  const lost = useSync(s => s.lost), asking = useConfirm(s => s.request !== null)
+  useEffect(() => {
+    // A second question would cancel the one on screen, so this waits; several are shown one at a time.
+    if (!lost.length || asking) return
+    const [first, ...others] = lost
+    useSync.setState({ lost: others })
+    void confirmDialog({ title: t('espacos.lost.title', { name: first.name }), message: tn('espacos.lost.edits', first.edits), confirmLabel: t('espacos.lost.ok'), notice: true })
+  }, [lost, asking])
   useEffect(startReminders, [])
   useEffect(() => { void refreshPush() }, [])
   useEffect(() => {
@@ -127,6 +140,7 @@ export default function App() {
     </main>
     {sec !== 'agenda' && sec !== 'perfil' && sec !== 'definicoes' && <button type="button" className="fab" aria-label={t('app.quickAdd')} title={t('app.quickAdd')} onClick={() => setQa(true)}><Plus size={24} strokeWidth={2} aria-hidden="true" /></button>}
     {qa && <QuickAdd onClose={() => setQa(false)} onEvent={ds => { setAnchor(ds); setSec('agenda') }} />}
+    {invite !== null && <JoinWorkspace code={invite} onClose={closeInvite} onJoined={id => { closeInvite(); setWorkspaceId(id); setSec('tarefas') }} />}
     <Toast />
   </div>
 }

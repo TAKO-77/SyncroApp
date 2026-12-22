@@ -10,10 +10,12 @@ import { daysLeft, defaultEndTime, endTimeInvalid, specialBlocksOn, specialDayTi
 import { dueForTime, dueKey, isOverdue } from '../codigo-fonte/src/lib/taskDue.ts'
 import { parseQ } from '../codigo-fonte/src/lib/quick.ts'
 import type { Language } from '../codigo-fonte/src/lib/i18n/languages.ts'
+import { MEMBERS_MAX, formatInvite, inviteLink, parseInvite } from '../codigo-fonte/src/lib/invite.ts'
+import { notifiedMembers, tasksNotifying, toggleNotified } from '../codigo-fonte/src/lib/notifyMembers.ts'
 import { WEEK_RANGE, clipToWeek, weekScale } from '../codigo-fonte/src/lib/agendaFit.ts'
 import { eventsOn } from '../codigo-fonte/src/lib/recurrence.ts'
 import { noticeTarget, reminderText, remindersBetween } from '../codigo-fonte/src/lib/reminders.ts'
-import { LANGUAGES as SERVER_LANGUAGES, expirySeconds, isPushEndpoint, languageOf, localMinutes, noticeTarget as serverTarget, reminderAlertsAt, reminderText as serverText, remindersAt, sameSecret, type ReminderRow } from '../supabase/functions/send-reminders/rules.ts'
+import { LANGUAGES as SERVER_LANGUAGES, expirySeconds, isPushEndpoint, languageOf, localMinutes, noticeTarget as serverTarget, reminderAlertsAt, reminderText as serverText, remindersAt, sameSecret, sharedTasksFor, type ReminderRow } from '../supabase/functions/send-reminders/rules.ts'
 import { addSubtaskDraft, applySubtaskEdits, hasBlankSubtask, splitSubtasks, withoutTask } from '../codigo-fonte/src/lib/subtasks.ts'
 import { NOTE_TEXT_MAX, TASK_NOTES_MAX, taskNotesError } from '../codigo-fonte/src/lib/taskNotes.ts'
 import { parseAppData } from '../codigo-fonte/src/lib/schema.ts'
@@ -912,7 +914,6 @@ test('moving a task between workspaces deletes the old one only after the new on
   const both = clone(d); both.workspaces.push({ id: WS2, name: 'Outro', shared: { ownerId: 'u1', members: [] } })
   const across = opsOf(both, x => { x.tasks.find(t => t.id === 's2')!.workspaceId = WS2 })
   assert.deepEqual([...heldDeletes(across.ops)], [[`shared_tasks:${WS}/s2`, `shared_tasks:${WS2}/s2`]])
-  assert.equal(across.next.tasks.find(t => t.id === 's2')!.notify, undefined, 'the chosen people may not be in the other workspace')
   assert.equal(heldDeletes(opsOf(d, x => { x.tasks = x.tasks.filter(t => t.id !== 's1') }).ops).size, 0)
 })
 
@@ -1380,6 +1381,64 @@ test('the overall balance adds every month up to the one asked', () => {
   const months = [rec('s', 'in', 1000, '2026-01-01'), one('o', 'out', 250, '2026-02-03')]
   const { i, o } = monthTotals(months, '2026-03')
   assert.equal(overallBalance(months, '2026-03'), overallBalance(months, '2026-02') + i - o, 'last month plus this month')
+})
+
+test('invite codes: typed, spaced, pasted as a link, and wrong ones', () => {
+  const code = 'E5HMPNDNCX'
+  for (const text of [code, 'e5hmp-ndncx', ' E5HMP NDNCX ', formatInvite(code), inviteLink(code), `Entra aqui: ${inviteLink(code)} obrigado`]) assert.equal(parseInvite(text), code, text)
+  for (const text of ['', 'E5HMP', 'E5HMPNDNCXX', 'https://app.getsyncro.workers.dev/', '#convite=']) assert.equal(parseInvite(text), null, text)
+})
+
+test('members limit matches the database', () => {
+  const sql = readFileSync('supabase/migrations/20261222000000_shared_workspaces.sql', 'utf8')
+  assert.match(sql, new RegExp(`from public\\.shared_members where workspace_id = target\\) >= ${MEMBERS_MAX} then`))
+})
+
+test('choosing who is notified of a shared task', () => {
+  const all = ['a', 'b', 'c']
+  assert.deepEqual(notifiedMembers(undefined, all), all)
+  assert.deepEqual(toggleNotified(undefined, all, 'b'), ['a', 'c'])
+  assert.equal(toggleNotified(['a', 'c'], all, 'b'), undefined, 'everyone again means no list, so later members count too')
+  assert.deepEqual(toggleNotified(['a'], all, 'a'), ['a'], 'one always stays')
+  assert.equal(toggleNotified(undefined, ['a'], 'a'), undefined)
+  assert.deepEqual(toggleNotified(['x', 'a'], all, 'b'), ['a', 'b'], 'someone who left drops out')
+})
+
+test('Windows and the server notify the same people of shared tasks', () => {
+  const members = ['a', 'b', 'c'], choices = [undefined, ['a'], ['b', 'c'], ['gone'], ['gone', 'b'], ['a', 'b', 'c'], []]
+  const d = base()
+  d.workspaces.push({ id: 's1', name: 'Casa', shared: { ownerId: 'a', members: members.map(id => ({ id, name: id })) } })
+  d.tasks = [{ id: 'own', t: 'Privada', due: '2026-11-04', dueTime: '10:00', p: 'media', d: false, workspaceId: 'w1', notify: ['b'] },
+    ...choices.map((notify, i) => ({ id: `k${i}`, t: `T${i}`, due: '2026-11-04', dueTime: '10:00', p: 'media' as const, d: false, workspaceId: 's1', notify }))]
+  const rows = d.tasks.filter(t => t.workspaceId === 's1').map(t => ({ workspace_id: 's1', id: t.id, title: t.t, due: t.due, due_time: t.dueTime!, notify: t.notify ?? null }))
+  for (const user of [...members, 'stranger']) {
+    const windows = tasksNotifying(d, user).map(t => t.id)
+    assert.ok(windows.includes('own'), 'private tasks always notify')
+    const server = sharedTasksFor(rows, new Map([['s1', members]]), user).map(t => t.id)
+    assert.deepEqual(server, windows.filter(id => id !== 'own').map(id => `shared:s1:${id}`), user)
+    if (user === 'stranger') assert.deepEqual(server, [])
+  }
+  assert.deepEqual(tasksNotifying(d, 'a').map(t => t.id), ['own', 'k0', 'k1', 'k3', 'k5', 'k6'])
+  const [due] = remindersAt(sharedTasksFor(rows, new Map([['s1', members]]), 'a'), Date.UTC(2026, 10, 4, 10, 0) / 60000)
+  assert.deepEqual([due.taskId, due.kind, serverTarget([due])], ['shared:s1:k0', 'due', 'tarefas'])
+})
+
+test('the choice of who is notified is saved, merged and dropped when the task moves', () => {
+  const task = (over: object) => ({ id: 'n1', t: 'X', due: '2026-11-04', dueTime: '10:00', p: 'media' as const, d: false, workspaceId: 's1', ...over })
+  const x: AppData['tasks'][number] = task({ notify: ['b'] })
+  applyTaskEdits(x, task({}), task({ t: 'Y' })); assert.deepEqual([x.t, x.notify], ['Y', ['b']], 'a choice made elsewhere meanwhile stays')
+  applyTaskEdits(x, task({ notify: ['b'] }), task({})); assert.equal('notify' in x, false)
+  const prev = base()
+  for (const id of ['s1', 's2']) prev.workspaces.push({ id, name: id, shared: { ownerId: 'a', members: [{ id: 'a', name: '' }, { id: 'b', name: '' }] } })
+  prev.tasks = [task({ notify: ['b'], pos: 1 })]
+  const move = (change: object) => { const next = structuredClone(prev); Object.assign(next.tasks[0], change); placeShared(prev, next); return next.tasks[0].notify }
+  assert.deepEqual([move({}), move({ workspaceId: 'geral' })], [['b'], undefined])
+  const edit = (change: object) => { const t = structuredClone(prev.tasks[0]); applyTaskEdits(t, prev.tasks[0], { ...prev.tasks[0], ...change }); return t.notify }
+  assert.deepEqual([edit({ workspaceId: 's2', notify: undefined }), edit({ workspaceId: 's2', notify: ['b'] }), edit({ workspaceId: 's2', notify: ['a'] })], [undefined, ['b'], ['a']], 'the same person can be chosen again')
+  const d = structuredClone(prev), [parent] = d.tasks
+  d.tasks.push(task({ id: 'n2', parentId: 'n1', notify: ['b'] })); parent.workspaceId = 's2'
+  applySubtaskEdits(d, parent, [{ id: 'n2', t: 'X', d: false }], [{ id: 'n2', t: 'X', d: false }], '2026-11-01')
+  assert.deepEqual([d.tasks[1].workspaceId, d.tasks[1].notify], ['s2', undefined])
 })
 
 for (const name of results) console.log(`PASS ${name}`)

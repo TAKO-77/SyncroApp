@@ -1,6 +1,7 @@
 import { desktop } from './desktop'
 import { pull } from './sync/engine'
 import { noticeTarget, reminderText, remindersBetween } from './reminders'
+import { tasksNotifying } from './notifyMembers'
 import { reminderAlertsBetween } from './reminderItems'
 import { toStamp } from './dates'
 import { readItem, remindersCheckedKey, writeItem } from './storage'
@@ -34,7 +35,7 @@ async function check() {
     // The first check only starts the clock, and a clock moved backwards starts it again.
     const since = before && before <= now ? before : now
     // Time passes while notifications are off, so turning them back on does not bring old reminders.
-    const due = notifications ? [...(data.notifyTasks ? remindersBetween(data.tasks, since, now) : []), ...reminderAlertsBetween(data.reminders, toStamp(since), toStamp(now))] : []
+    const due = notifications ? [...(data.notifyTasks ? remindersBetween(tasksNotifying(data, userId), since, now) : []), ...reminderAlertsBetween(data.reminders, toStamp(since), toStamp(now))] : []
     writeItem(key, now.toISOString())
     if (due.length) {
       writeItem(TARGET_KEY, noticeTarget(due))

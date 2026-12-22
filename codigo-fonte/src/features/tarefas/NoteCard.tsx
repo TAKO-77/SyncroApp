@@ -8,8 +8,8 @@ import { NOTE_TEXT_MAX } from '../../lib/taskNotes'
 import { useT } from '../../lib/i18n/useT'
 
 /** One note box: shows the formatted text and switches to an editor with a formatting toolbar. */
-export function NoteCard({ text, editing, onEdit, onSave, onCancel, onDelete }: {
-  text: string; editing: boolean; onEdit: () => void; onSave: (text: string) => void; onCancel: () => void; onDelete: () => void
+export function NoteCard({ text, workspaceId, editing, onEdit, onSave, onCancel, onDelete }: {
+  text: string; workspaceId: string; editing: boolean; onEdit: () => void; onSave: (text: string) => void; onCancel: () => void; onDelete: () => void
 }) {
   const { t } = useT()
   const [draft, setDraft] = useState(text)
@@ -28,7 +28,7 @@ export function NoteCard({ text, editing, onEdit, onSave, onCancel, onDelete }: 
     setImageError('')
     setUploading(true)
     try {
-      const line = imageMarkdown(await uploadNoteImage(file))
+      const line = imageMarkdown(await uploadNoteImage(file, workspaceId))
       // The upload can take a while, so insert into the text as it is now, not as it was when it started.
       const current = latestDraft.current, pos = Math.min(at, current.length), before = current.slice(0, pos), after = current.slice(pos)
       const next = before + (before && !before.endsWith('\n') ? '\n' : '') + line + (after.startsWith('\n') ? '' : '\n') + after
@@ -71,7 +71,7 @@ export function NoteCard({ text, editing, onEdit, onSave, onCancel, onDelete }: 
       onPaste={e => { const image = [...e.clipboardData.files].find(f => f.type.startsWith('image/')); if (image) { e.preventDefault(); void addImage(image) } }} autoFocus />
     {imageError && <small className="note-img-error" role="alert">{imageError}</small>}
     {draftImages.length > 0 && <div className="note-thumbs" aria-label={t('tarefas.image.list')}>{draftImages.map(({ index, file }) => <div key={file + index} className="note-thumb">
-      <NoteImage file={file} alt={t('tarefas.image.alt')} className="note-thumb-img" />
+      <NoteImage file={file} workspaceId={workspaceId} alt={t('tarefas.image.alt')} className="note-thumb-img" />
       <button type="button" className="note-icon del" title={t('tarefas.image.remove')} aria-label={t('tarefas.image.remove')} onClick={() => removeImageLine(index)}>✕</button>
     </div>)}</div>}
     <div className="acts"><button type="button" className="btn" onClick={onCancel}>{t('tarefas.cancel')}</button><button type="button" className="btn pri" disabled={uploading} onClick={() => onSave(draft)}>{t('tarefas.save')}</button></div>
@@ -82,6 +82,6 @@ export function NoteCard({ text, editing, onEdit, onSave, onCancel, onDelete }: 
       <button type="button" className="note-icon" title={t('tarefas.note.edit')} aria-label={t('tarefas.note.edit')} onClick={startEditing}>✎</button>
       <button type="button" className="note-icon del" title={t('tarefas.note.delete')} aria-label={t('tarefas.note.delete')} onClick={onDelete}>✕</button>
     </div>
-    <div className="task-notes-content" onDoubleClick={startEditing}>{text ? <NoteContent text={text} onToggle={i => onSave(toggleTaskLine(text, i))} /> : <span className="mu">{t('tarefas.note.empty')}</span>}</div>
+    <div className="task-notes-content" onDoubleClick={startEditing}>{text ? <NoteContent text={text} workspaceId={workspaceId} onToggle={i => onSave(toggleTaskLine(text, i))} /> : <span className="mu">{t('tarefas.note.empty')}</span>}</div>
   </div>
 }

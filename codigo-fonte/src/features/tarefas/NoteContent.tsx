@@ -31,11 +31,11 @@ export function toggleTaskLine(note: string, index: number): string {
   return lines.join('\n')
 }
 
-export function NoteContent({ text, onToggle }: { text: string; onToggle: (lineIndex: number) => void }) {
+export function NoteContent({ text, workspaceId, onToggle }: { text: string; workspaceId: string; onToggle: (lineIndex: number) => void }) {
   const { t } = useT()
   return <>{text.split('\n').map((line, i) => {
     const image = line.match(IMAGE_LINE)
-    if (image) return <NoteImage key={i} file={image[2]} alt={image[1] === 'imagem' ? t('tarefas.image.alt') : image[1] || t('tarefas.image.alt')} />
+    if (image) return <NoteImage key={i} file={image[2]} workspaceId={workspaceId} alt={image[1] === 'imagem' ? t('tarefas.image.alt') : image[1] || t('tarefas.image.alt')} />
     const task = line.match(TASK)
     if (task) {
       const done = task[2] !== ' '

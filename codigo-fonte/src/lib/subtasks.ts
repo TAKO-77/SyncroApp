@@ -59,5 +59,5 @@ export function applySubtaskEdits(d: AppData, parent: Task, base: SubtaskDraft[]
     if (t !== b.t) current.t = t
     if (s.d !== b.d) markDone(current, s.d, today)
   }
-  for (const t of d.tasks) if (t.parentId === parent.id) t.workspaceId = parent.workspaceId
+  for (const t of d.tasks) if (t.parentId === parent.id && t.workspaceId !== parent.workspaceId) { t.workspaceId = parent.workspaceId; delete t.notify }
 }

@@ -9,13 +9,14 @@ import { agenda } from './areas/agenda.ts'
 import { calendario } from './areas/calendario.ts'
 import { quick } from './areas/quick.ts'
 import { tarefas } from './areas/tarefas.ts'
+import { espacos } from './areas/espacos.ts'
 import { lembretes } from './areas/lembretes.ts'
 import { financas } from './areas/financas.ts'
 import { common } from './areas/common.ts'
 
 // Looks up the app's text. Pure, so the tests can check every language.
 
-export const AREAS = [settings, app, auth, inicio, perfil, agenda, calendario, quick, tarefas, lembretes, financas, common] as const
+export const AREAS = [settings, app, auth, inicio, perfil, agenda, calendario, quick, tarefas, espacos, lembretes, financas, common] as const
 type KeysOf<A> = A extends { 'pt-PT': infer M } ? keyof M : never
 export type MessageKey = KeysOf<typeof AREAS[number]> & string
 export type Messages = Record<MessageKey, string>

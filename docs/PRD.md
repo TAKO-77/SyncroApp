@@ -21,12 +21,13 @@ Establish a seamless, cross-platform productivity ecosystem that allows users to
 - **Calendar:** A centralized view to schedule, manage, and visualize upcoming events and appointments.
 - **Agenda:** A dedicated daily and weekly breakdown of scheduled activities and time-blocks.
 - **To-do Tasks:** A task tracking system supporting effort levels, priority tags, and due dates categorized by workspaces. Tasks can have notes (up to 10,000 characters) and one level of subtasks. A subtask is a normal task (due date and time, priority, effort, notes, reminders) shown indented under its main task when that task is expanded in the list; completing a task and completing its subtasks are independent.
+- **Shared Workspaces:** The owner of a workspace can share it with up to 8 people, including themselves, through a code or link that expires after 7 days. Its tasks, subtasks, notes and images then belong to all members, who can create, change and delete them, and changes appear on the other members' screens within about a second. Only the owner invites, removes members, renames the workspace and stops sharing, which makes it private again. Members see each other's names, never the email or photo. A task's time limit notifies every member by default, or only the people chosen in the task. The agenda is not shared.
 - **Profile Tab:** A user management area for settings, workspace configuration, and theme preferences (Light/Dark mode).
 
 # 06 Out of Scope (for now)
 - Gym workout planning and exercise tracking.
 - Complex third-party calendar integrations (if not supported natively by the initial database schema).
-- Advanced team collaboration features.
+- Advanced team collaboration features: read-only roles, change history, presence, editing one note together letter by letter, transferring ownership and a shared agenda.
 
 # 07 Success Metrics
 - High percentage of daily active users utilizing both the mobile and PC versions.

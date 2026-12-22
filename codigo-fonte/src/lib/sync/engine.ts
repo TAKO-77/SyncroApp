@@ -14,8 +14,8 @@ import { PROFILE_ID, SHARED_TABLES, TABLES, applyRemote, applySharedPull, coales
 // Shared workspaces have their own tables, upload and cursors, because other people write to them too.
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error'
-interface SyncState { status: SyncStatus; pending: number; rejected: number; lastSync: string | null; /** When the shared workspaces were last read from the server. */ sharedAt: number | null }
-export const useSync = create<SyncState>(() => ({ status: 'idle', pending: 0, rejected: 0, lastSync: null, sharedAt: null }))
+interface SyncState { status: SyncStatus; pending: number; rejected: number; lastSync: string | null; /** When the shared workspaces were last read from the server. */ sharedAt: number | null; /** Changes that could not be uploaded because access to a shared workspace ended. */ lost: { name: string; edits: number }[] }
+export const useSync = create<SyncState>(() => ({ status: 'idle', pending: 0, rejected: 0, lastSync: null, sharedAt: null, lost: [] }))
 
 /** `sent` is the row of the first attempt to add a shared item, whose answer may have been lost. */
 type QueuedOp = SyncOp & { seq: number; sent?: Row }
@@ -163,6 +163,17 @@ async function addShared(table: SharedTable, ops: QueuedOp[]): Promise<UploadRes
   return { ...rest, done: [...ops.filter(op => added.has(op.id)), ...rest.done] }
 }
 
+/** Whether this account still has access; changes to a workspace it lost match no rows and give no error. */
+async function reachable(workspaceId: string): Promise<boolean> {
+  const { data, error } = await supabase.from('shared_workspaces').select('id').eq('id', workspaceId).eq('status', 'active')
+  return !error && data.length > 0
+}
+/** Keeps the changes waiting; the pull then drops them with the workspace and tells the person. */
+function noAccess(): UploadResult {
+  window.setTimeout(() => void pull(), 0)
+  return { done: [], rejected: [], retry: true }
+}
+
 /** Sends only the changed columns, so two people editing different fields of a task never undo each other. */
 async function editShared(uid: string, table: SharedTable, op: QueuedOp): Promise<UploadResult> {
   const { workspaceId, id } = splitKey(op.id)
@@ -170,8 +181,11 @@ async function editShared(uid: string, table: SharedTable, op: QueuedOp): Promis
     .eq('workspace_id', workspaceId).eq('id', id).eq('deleted', false).select('id')
   uploads++
   if (error) return outcome([op], error.code)
-  // Someone deleted it: the deletion stays, and the next pull removes the local copy.
-  if (!data.length) forgetShared(uid, [workspaceId])
+  if (!data.length) {
+    if (!await reachable(workspaceId)) return noAccess()
+    // Someone deleted it: the deletion stays, and the next pull removes the local copy.
+    forgetShared(uid, [workspaceId])
+  }
   return { done: [op], rejected: [], retry: false }
 }
 
@@ -179,8 +193,9 @@ async function deleteShared(table: SharedTable, ops: QueuedOp[]): Promise<Upload
   const byWorkspace = new Map<string, QueuedOp[]>()
   for (const op of ops) { const { workspaceId } = splitKey(op.id); byWorkspace.set(workspaceId, [...(byWorkspace.get(workspaceId) ?? []), op]) }
   return inGroups([...byWorkspace], 1, ([[workspaceId, list]]) => inGroups(list, 100, async group => {
-    const { error } = await supabase.from(table).update({ deleted: true }).eq('workspace_id', workspaceId).in('id', group.map(op => splitKey(op.id).id))
+    const { data, error } = await supabase.from(table).update({ deleted: true }).eq('workspace_id', workspaceId).in('id', group.map(op => splitKey(op.id).id)).select('id')
     uploads++
+    if (!error && !data.length && !await reachable(workspaceId)) return noAccess()
     return error ? outcome(group, error.code) : { done: group, rejected: [], retry: false }
   }))
 }
@@ -299,17 +314,26 @@ async function fetchShared(workspaceId: string, cursor: SharedCursors[string] | 
 }
 
 /** Forgets pending uploads to workspaces this account can no longer reach. Returns the shared workspaces to read again in full. */
-function dropLost(lost: Set<string>): string[] {
-  const again: string[] = []
+function dropLost(lost: Set<string>, names: Map<string, string>): string[] {
+  const again: string[] = [], edits = new Map<string, number>()
   const isLost = (key: string) => { const [table, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]; return isShared(table as Table) && lost.has(splitKey(id).workspaceId) }
+  const { data } = useStore.getState()
+  const kept = new Set([...data.tasks.map(t => ['shared_tasks', t] as const), ...data.notes.map(n => ['shared_notes', n] as const)]
+    .filter(([, x]) => !lost.has(x.workspaceId ?? '')).map(([table, x]) => `${table}:${x.id}`))
   // An item being moved there was not deleted from its old place yet, so it comes back.
   for (const [key, target] of heldDeletes(Object.values(outbox))) if (isLost(target) && !isLost(key)) {
     const op = outbox[key]
     delete outbox[key]
     if (isShared(op.table)) again.push(splitKey(op.id).workspaceId)
   }
-  for (const key of Object.keys(outbox)) if (isLost(key)) delete outbox[key]
+  for (const [key, op] of Object.entries(outbox)) if (isLost(key)) {
+    const { workspaceId } = splitKey(op.id)
+    // An item moved out is still here, in its new place, so nothing of it is lost.
+    if (!op.deleted || !kept.has(`${op.table}:${splitKey(op.id).id}`)) edits.set(workspaceId, (edits.get(workspaceId) ?? 0) + 1)
+    delete outbox[key]
+  }
   saveOutbox()
+  if (edits.size) useSync.setState(s => ({ lost: [...s.lost, ...[...edits].map(([id, n]) => ({ name: names.get(id) ?? '', edits: n }))] }))
   return again
 }
 
@@ -343,7 +367,7 @@ function applyAll(uid: string, own: { changes: { table: Table; row: Row }[]; sin
     useSync.setState({ sharedAt: Date.now() })
     return
   }
-  const again = lost.size ? dropLost(lost) : []
+  const again = lost.size ? dropLost(lost, new Map(data.workspaces.map(w => [w.id, w.name]))) : []
   const workspaces = [...data.workspaces.filter(w => !w.shared), ...list.map(w => ({ id: String(w.id), name: String(w.name), shared: { ownerId: String(w.owner_id), members: members.get(w.id) ?? [] } }))]
   const next = parseAppData(applySharedPull(data, workspaces, pulls, new Set(Object.keys(outbox)), own?.changes))
   if (!next) throw new Error('invalid data')
@@ -466,7 +490,7 @@ export function stopSync() {
   userId = null; outbox = {}
   setCommitListener(() => {})
   useStore.getState().hydrate(null, emptyData())
-  useSync.setState({ status: 'idle', pending: 0, rejected: 0, lastSync: null, sharedAt: null })
+  useSync.setState({ status: 'idle', pending: 0, rejected: 0, lastSync: null, sharedAt: null, lost: [] })
 }
 
 function hasContent(d: AppData) {

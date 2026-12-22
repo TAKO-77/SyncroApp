@@ -22,7 +22,7 @@ export function ConfirmDialog() {
       <h2 id="confirm-title">{request.title}</h2>
       {request.message && <p id="confirm-message" className="mu">{request.message}</p>}
       <div className="acts">
-        <button type="button" className="btn" onClick={() => answer(false)}>{request.cancelLabel ?? t('common.cancel')}</button>
+        {!request.notice && <button type="button" className="btn" onClick={() => answer(false)}>{request.cancelLabel ?? t('common.cancel')}</button>}
         <button ref={confirmButton} type="button" className={'btn ' + (request.danger ? 'dng-solid' : 'pri')} onClick={() => answer(true)}>{request.confirmLabel ?? t('common.confirm')}</button>
       </div>
     </div>

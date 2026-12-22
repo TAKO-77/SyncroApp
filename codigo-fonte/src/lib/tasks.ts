@@ -47,8 +47,11 @@ export function applyTaskEdits(task: Task, base: Task, edited: Task) {
   if (changed('p')) task.p = edited.p
   if (changed('effort')) task.effort = edited.effort
   if (changed('n')) task.n = edited.n
-  if (changed('workspaceId')) task.workspaceId = edited.workspaceId
+  const moved = changed('workspaceId')
+  if (moved) task.workspaceId = edited.workspaceId
   if (changed('due') || changed('dueTime')) { task.due = edited.due; task.dueTime = edited.dueTime }
+  // People chosen in one workspace don't carry over to another; the editor clears them on a move.
+  if (moved || JSON.stringify(base.notify) !== JSON.stringify(edited.notify)) { if (edited.notify) task.notify = edited.notify; else delete task.notify }
   if (changed('d')) markDone(task, edited.d)
 }
 

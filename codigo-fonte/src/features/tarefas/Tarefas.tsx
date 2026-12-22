@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent as RPE } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Users } from 'lucide-react'
 import { useStore } from '../../store/useStore'
 import { useT } from '../../lib/i18n/useT'
 import { Modal, uid, useIsPhone, useNow } from '../../components/common'
@@ -7,6 +7,9 @@ import { useCompletion } from '../../components/useCompletion'
 import type { Effort, Priority, Task, WorkspaceNote } from '../../types'
 import { NoteCard } from './NoteCard'
 import { NoteGrid } from './NoteGrid'
+import { WorkspaceWindow } from './WorkspaceWindow'
+import { openInvite } from '../../store/invite'
+import { notifiedMembers, toggleNotified } from '../../lib/notifyMembers'
 import { SubtaskList } from './SubtaskList'
 import { AutoGrowTextarea } from '../../components/AutoGrowTextarea'
 import { addSubtaskDraft, applySubtaskEdits, hasBlankSubtask, splitSubtasks, withoutTask, type SubtaskDraft } from '../../lib/subtasks'
@@ -28,8 +31,8 @@ const GERAL_ORDER_KEY = 'syncro-task-order-geral'
 const BURST = Array.from({ length: 10 }, (_, i) => i * 36)
 
 export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; setWorkspaceId: (id: string) => void }) {
-  const { data, update } = useStore()
-  const { t: tl, lang } = useT()
+  const { data, update, userId } = useStore()
+  const { t: tl, tn, lang } = useT()
   const PRIORITY_OPTIONS = PRIORITIES.map(k => ({ value: k, label: priorityLabel(k, lang), color: PC[k] }))
   const EFFORT_OPTIONS: { value: Effort | ''; label: string; hint?: string; color?: string }[] = [{ value: '', label: tl('tarefas.effort.none') }, ...LK.map(k => ({ value: k, label: effortLabel(k, lang), hint: effortHint(k, lang), color: EFFORT_COLORS[k] }))]
   const phone = useIsPhone()
@@ -48,6 +51,8 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
     const drafts = (children.get(t.id) ?? []).map(({ id, t: title, d }) => ({ id, t: title, d }))
     setEd({ ...t }); setEdBase({ ...t }); setEdBaseSubtasks(drafts); setEdSubtasks(drafts); setEdNewSubtask('')
   }
+  const edMembers = data.workspaces.find(w => w.id === ed?.workspaceId)?.shared?.members ?? [], edMemberIds = edMembers.map(m => m.id)
+  const edNotified = notifiedMembers(ed?.notify, edMemberIds)
   // A subtask cannot have subtasks of its own, and it follows its main task's workspace.
   const editingSubtask = !!ed && !main.some(t => t.id === ed.id) && data.tasks.some(t => t.id === ed.id)
   const saveEditor = async (e: FormEvent<HTMLFormElement>) => {
@@ -80,6 +85,8 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   const [expanded, setExpanded] = useState<string[]>([])
   const toggleExpanded = (id: string) => setExpanded(list => list.includes(id) ? list.filter(x => x !== id) : [...list, id])
   const [workspaceMenu, setWorkspaceMenu] = useState(false)
+  // The workspace whose sharing window is open.
+  const [managing, setManaging] = useState<string | null>(null)
   const [newWorkspaceName, setNewWorkspaceName] = useState('')
   const [sorts, setSorts] = useState<SortMap>(() => parseSortMap(readItem(WORKSPACE_SORT_KEY)))
   const [oldSort] = useState<SortBy>(() => parseSort(readItem(SORT_KEY)))
@@ -181,15 +188,18 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   return <section className="page tasks-page"><div className="tasks-main">
     <div className="head2"><h2>{tl('tarefas.title')}</h2><div className="seg"><button aria-pressed={open} onClick={() => setOpen(true)}>{tl('tarefas.pending')} {nOpen}</button><button aria-pressed={!open} onClick={() => setOpen(false)}>{tl('tarefas.completed')} {scoped.length - nOpen}</button><Glider /></div></div>
     <div className="workspace-bar"><div className="workspace-picker">
-      <button className="workspace-current" type="button" aria-expanded={workspaceMenu} onClick={() => setWorkspaceMenu(!workspaceMenu)}><span className="workspace-mark">▦</span><span><small>{tl('tarefas.workspace.label')}</small><b>{workspaceName}</b></span><span className="workspace-chevron">⌄</span></button>
+      <button className="workspace-current" type="button" aria-expanded={workspaceMenu} onClick={() => setWorkspaceMenu(!workspaceMenu)}><span className="workspace-mark">{workspace?.shared ? <Users size={18} strokeWidth={1.5} aria-hidden="true" /> : '▦'}</span><span><small>{tl('tarefas.workspace.label')}</small><b>{workspaceName}</b></span><span className="workspace-chevron">⌄</span></button>
       {workspaceMenu && <div className="workspace-menu">
         {data.workspaces.map(w => <div className={'workspace-option' + (workspace?.id === w.id ? ' selected' : '')} key={w.id}>
-          <button type="button" onClick={() => { setWorkspaceId(w.id); setWorkspaceMenu(false) }}><span className="workspace-option-icon">{w.id === 'geral' ? '▦' : '▣'}</span><span>{workspaceLabel(w, lang)}{w.id === 'geral' && <small>{tl('tarefas.workspace.all')}</small>}</span></button>
+          <button type="button" onClick={() => { setWorkspaceId(w.id); setWorkspaceMenu(false) }}><span className="workspace-option-icon">{w.id === 'geral' ? '▦' : w.shared ? <Users size={16} strokeWidth={1.5} aria-hidden="true" /> : '▣'}</span><span>{workspaceLabel(w, lang)}{w.id === 'geral' && <small>{tl('tarefas.workspace.all')}</small>}{w.shared && <small>{tl('espacos.sharedMark')}</small>}</span></button>
           {w.id !== 'geral' && !w.shared && <button type="button" className="workspace-delete" aria-label={tl('tarefas.workspace.deleteAria', { name: w.name })} title={tl('tarefas.workspace.deleteHint')} onClick={() => void deleteWorkspace(w.id)}>×</button>}
         </div>)}
         <form className="workspace-create" onSubmit={addWorkspace}><input value={newWorkspaceName} onChange={e => setNewWorkspaceName(e.target.value)} maxLength={32} placeholder={tl('tarefas.workspace.newName')} aria-label={tl('tarefas.workspace.newName')} required /><button className="btn pri" type="submit">{tl('tarefas.workspace.create')}</button></form>
+        <button type="button" className="btn ghost workspace-join" onClick={() => { setWorkspaceMenu(false); openInvite() }}>{tl('espacos.join')}</button>
       </div>}
-    </div></div>
+    </div>
+    {workspace && activeWorkspaceId !== 'geral' && <button type="button" className="btn workspace-share" aria-label={workspace.shared ? `${tn('espacos.membersCount', workspace.shared.members.length)}. ${tl('espacos.manageAria', { name: workspaceName })}` : undefined} onClick={() => { setWorkspaceMenu(false); setManaging(activeWorkspaceId) }}><Users size={16} strokeWidth={1.5} aria-hidden="true" />{workspace.shared ? tn('espacos.membersCount', workspace.shared.members.length) : tl('espacos.share')}</button>}
+    </div>
     <form className="tadd" onSubmit={add}>
       <div className="tadd-text">
         <input ref={newTaskInput} value={txt} maxLength={TASK_TITLE_MAX} placeholder={tl('tarefas.new.placeholder')} aria-label={tl('tarefas.new.placeholder').replace('…', '')} required autoComplete="off" onChange={e => setTxt(e.target.value)} />
@@ -221,7 +231,7 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
     </div>
     {activeWorkspaceId !== 'geral' && <div className="task-notes">
       <div className="task-notes-head"><label>{tl('tarefas.notes.title')}</label><button type="button" className="btn" onClick={addNote}>{tl('tarefas.notes.new')}</button></div>
-      {notes.length ? <NoteGrid>{notes.map(n => <NoteCard key={n.id} text={n.text} editing={editingNote?.id === n.id}
+      {notes.length ? <NoteGrid>{notes.map(n => <NoteCard key={n.id} text={n.text} workspaceId={n.workspaceId} editing={editingNote?.id === n.id}
         onEdit={() => setEditingNote({ ...n })}
         onSave={text => { if (editingNote?.id === n.id) void saveEditedNote(editingNote, text); else saveNote(n.id, text) }}
         onCancel={() => { if (!n.text) deleteNote(n.id); setEditingNote(null) }}
@@ -229,6 +239,11 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
         : <div className="task-notes-content"><span className="mu">{tl('tarefas.notes.none')}</span></div>}
       <small>{tl('tarefas.notes.independent', { name: workspaceName })}</small>
     </div>}
+    {managing && <WorkspaceWindow workspaceId={managing} onClose={() => setManaging(null)} onMoved={id => {
+      // The same workspace under a new id keeps its order and stays open.
+      setSorts(map => map[managing] ? withSort(withoutSort(map, managing), id, map[managing]) : map)
+      setWorkspaceId(id); setManaging(id)
+    }} />}
     {ed && <Modal title={editingSubtask ? tl('tarefas.edit.subtask') : tl('tarefas.edit.task')} onClose={() => setEd(null)}>
       <form className="fgrid" onSubmit={e => void saveEditor(e)}>
         <label className="w">{tl('tarefas.edit.name')}<input value={ed.t} required maxLength={TASK_TITLE_MAX} onChange={e => setEd({ ...ed, t: e.target.value })} /></label>
@@ -236,7 +251,12 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
         <label>{tl('tarefas.dueDate')}<DatePicker value={ed.due} onChange={due => setEd({ ...ed, due, dueTime: due ? ed.dueTime : '' })} /></label>
         <label>{tl('tarefas.dueTime')}<TimePicker value={ed.dueTime ?? ''} onChange={dueTime => setEd({ ...ed, dueTime, due: dueForTime(ed.due, dueTime, today) })} /></label>
         <label className="w">{tl('tarefas.priorityLabel')}<Select<Priority> value={ed.p} onChange={p => setEd({ ...ed, p })} options={PRIORITY_OPTIONS} /></label>
-        {!editingSubtask && <label className="w">{tl('tarefas.workspace.label')}<Select value={ed.workspaceId ?? 'geral'} onChange={workspaceId => setEd({ ...ed, workspaceId })} options={data.workspaces.map(w => ({ value: w.id, label: workspaceLabel(w, lang) }))} /></label>}
+        {!editingSubtask && <label className="w">{tl('tarefas.workspace.label')}<Select value={ed.workspaceId ?? 'geral'} onChange={workspaceId => setEd({ ...ed, workspaceId, notify: workspaceId === edBase?.workspaceId ? edBase.notify : undefined })} options={data.workspaces.map(w => ({ value: w.id, label: workspaceLabel(w, lang) }))} /></label>}
+        {ed.dueTime && edMembers.length > 1 && <div className="w notify-field" role="group" aria-labelledby="notify-label" aria-describedby="notify-hint">
+          <span id="notify-label" className="mu">{tl('espacos.notify')}</span>
+          <div className="chips">{edMembers.map(m => <button key={m.id} type="button" className="chip" style={{ ['--c' as string]: 'var(--ac-fill)' }} aria-pressed={edNotified.includes(m.id)} onClick={() => setEd({ ...ed, notify: toggleNotified(ed.notify, edMemberIds, m.id) })}>{m.name || tl('espacos.noName')}{m.id === userId && ` ${tl('espacos.you')}`}</button>)}</div>
+          <small id="notify-hint" className="mu">{tl(!ed.notify?.some(id => edMemberIds.includes(id)) ? 'espacos.notify.all' : 'espacos.notify.some')}</small>
+        </div>}
         <label className="w">{tl('tarefas.effort')}<Select<Effort | ''> value={ed.effort ?? ''} onChange={effort => setEd({ ...ed, effort })} options={EFFORT_OPTIONS} /></label>
         <div className="w task-notes-field">
           <label>{tl('tarefas.edit.notes')}<AutoGrowTextarea value={ed.n ?? ''} aria-invalid={!!taskNotesError(ed.n, lang)} aria-describedby={taskNotesError(ed.n, lang) ? 'task-notes-error' : undefined} onChange={e => setEd({ ...ed, n: e.target.value })} /></label>
