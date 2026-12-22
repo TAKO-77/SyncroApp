@@ -26,15 +26,18 @@ export function localMinutes(now: Date, timeZone: string): number {
 export interface SharedTaskRow extends TaskRow { workspace_id: string; notify: string[] | null }
 
 /**
- * The shared tasks that notify this person. `notify` lists the members chosen; everyone is notified without it, or when
+ * The shared tasks that notify each person. `notify` lists the members chosen; everyone is notified without it, or when
  * none of them is still in the workspace. The same rule as codigo-fonte/src/lib/notifyMembers.ts, which a test compares.
  * Their id is only unique inside the workspace, so `reminders_sent` gets both.
  */
-export function sharedTasksFor(rows: SharedTaskRow[], members: Map<string, string[]>, userId: string): TaskRow[] {
-  return rows.filter(t => {
+export function sharedTasksByMember(rows: SharedTaskRow[], members: Map<string, string[]>): Map<string, TaskRow[]> {
+  const out = new Map<string, TaskRow[]>()
+  for (const t of rows) {
     const all = members.get(t.workspace_id) ?? [], chosen = all.filter(id => t.notify?.includes(id))
-    return (chosen.length ? chosen : all).includes(userId)
-  }).map(t => ({ id: `shared:${t.workspace_id}:${t.id}`, title: t.title, due: t.due, due_time: t.due_time }))
+    const task = { id: `shared:${t.workspace_id}:${t.id}`, title: t.title, due: t.due, due_time: t.due_time }
+    for (const id of chosen.length ? chosen : all) { const list = out.get(id); if (list) list.push(task); else out.set(id, [task]) }
+  }
+  return out
 }
 
 export function remindersAt(tasks: TaskRow[], now: number): Reminder[] {

@@ -1,6 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0'
 import { ApplicationServer, importVapidKeys, PushMessageError, Urgency } from 'jsr:@negrel/webpush@0.5.0'
-import { expirySeconds, isPushEndpoint, languageOf, localMinutes, noticeTarget, reminderAlertsAt, reminderText, remindersAt, sameSecret, sharedTasksFor, type ReminderRow, type SharedTaskRow, type TaskRow } from './rules.ts'
+import { expirySeconds, isPushEndpoint, languageOf, localMinutes, noticeTarget, reminderAlertsAt, reminderText, remindersAt, sameSecret, sharedTasksByMember, type ReminderRow, type SharedTaskRow, type TaskRow } from './rules.ts'
 
 // Called every minute by pg_cron (see the push_notifications migration). Sends each device the reminders now due.
 
@@ -11,7 +11,8 @@ type Db = ReturnType<typeof createClient>
 
 /**
  * Pending shared tasks with a time limit about now, and the members of their workspaces. `copies` are the shared
- * tasks with the id of one of these private tasks: what an old version of the app left behind, which the app hides.
+ * tasks with the id of a private task of the person who added them: an old version of the app left that task behind,
+ * and the app hides it.
  */
 async function readShared(db: Db, privateIds: string[]) {
   const tasks: SharedTaskRow[] = [], members = new Map<string, string[]>()
@@ -23,9 +24,11 @@ async function readShared(db: Db, privateIds: string[]) {
     tasks.push(...data as SharedTaskRow[])
     if (data.length < PAGE) break
   }
-  const copies: { workspace_id: string; id: string }[] = []
+  const copies: { workspace_id: string; id: string; created_by: string | null }[] = []
+  // Shared ids only have these characters, and any other could make the address too long or invalid.
+  privateIds = privateIds.filter(id => /^[A-Za-z0-9_-]{1,100}$/.test(id))
   for (let from = 0; from < privateIds.length; from += 100) {
-    const { data, error } = await db.from('shared_tasks').select('workspace_id, id').eq('deleted', false).in('id', privateIds.slice(from, from + 100))
+    const { data, error } = await db.from('shared_tasks').select('workspace_id, id, created_by').eq('deleted', false).in('id', privateIds.slice(from, from + 100))
     if (error) throw error
     copies.push(...data as typeof copies)
   }
@@ -36,8 +39,8 @@ async function readShared(db: Db, privateIds: string[]) {
     if (error) throw error
     for (const m of data as { workspace_id: string; user_id: string }[]) members.set(m.workspace_id, [...(members.get(m.workspace_id) ?? []), m.user_id])
   }
-  const hidden = new Set(copies.flatMap(c => (members.get(c.workspace_id) ?? []).map(user => `${user} ${c.id}`)))
-  return { tasks, members, hidden }
+  const hidden = new Set(copies.filter(c => c.created_by && members.get(c.workspace_id)?.includes(c.created_by)).map(c => `${c.created_by} ${c.id}`))
+  return { tasks: sharedTasksByMember(tasks, members), hidden }
 }
 
 Deno.serve(async req => {
@@ -68,7 +71,7 @@ Deno.serve(async req => {
   }
 
   // A problem here must not stop everyone's own notifications; the next run tries again.
-  const shared = await readShared(db, [...new Set(tasks.map(t => t.id))]).catch(err => { console.error('shared tasks failed', err); return { tasks: [], members: new Map<string, string[]>(), hidden: new Set<string>() } })
+  const shared = await readShared(db, [...new Set(tasks.map(t => t.id))]).catch(err => { console.error('shared tasks failed', err); return { tasks: new Map<string, TaskRow[]>(), hidden: new Set<string>() } })
 
   // A week ahead for the earliest warning; repeating reminders started long ago, so their final day decides.
   const items: (ReminderRow & { user_id: string })[] = []
@@ -94,6 +97,8 @@ Deno.serve(async req => {
     contactInformation: 'https://app.getsyncro.workers.dev',
     vapidKeys: await importVapidKeys(JSON.parse(Deno.env.get('VAPID_KEYS')!)),
   })
+  // A shared task somebody else added is hidden in the app when the person has a private one with its id.
+  const own = new Set(tasks.filter(t => !shared.hidden.has(`${t.user_id} ${t.id}`)).map(t => `${t.user_id} ${t.id}`))
   const now = new Date()
   let sent = 0, failed = 0
 
@@ -102,7 +107,7 @@ Deno.serve(async req => {
     let local: number
     try { local = localMinutes(now, device.time_zone) } catch { failed++; continue }
     const due = [
-      ...(remindersOnly.has(device.user_id) ? [] : remindersAt([...tasks.filter(t => t.user_id === device.user_id && !shared.hidden.has(`${t.user_id} ${t.id}`)), ...sharedTasksFor(shared.tasks, shared.members, device.user_id)], local)),
+      ...(remindersOnly.has(device.user_id) ? [] : remindersAt([...tasks.filter(t => t.user_id === device.user_id && !shared.hidden.has(`${t.user_id} ${t.id}`)), ...(shared.tasks.get(device.user_id) ?? []).filter(t => !own.has(`${device.user_id} ${t.id.split(':')[2]}`))], local)),
       ...reminderAlertsAt(items.filter(r => r.user_id === device.user_id), local),
     ]
     if (!due.length) continue
