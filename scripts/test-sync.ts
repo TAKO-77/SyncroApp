@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { TABLES, applyRemote, coalesce, diffRows, emptyRows, fromRows, mergeWithServer, toRows, type Rows, type SyncOp } from '../codigo-fonte/src/lib/sync/rows.ts'
 import type { AppData } from '../codigo-fonte/src/types.ts'
 import { purgeExpired } from '../codigo-fonte/src/lib/cleanup.ts'
-import { dueLabel, effortLabel, markDone, priorityLabel, workspaceLabel } from '../codigo-fonte/src/lib/tasks.ts'
+import { LK, PRIORITIES, TASK_TITLE_MAX, dueLabel, effortLabel, markDone, priorityLabel, workspaceLabel } from '../codigo-fonte/src/lib/tasks.ts'
 import { addMonths, monthGrid, ymAdd } from '../codigo-fonte/src/lib/dates.ts'
 import { eur, monthTotals, overallBalance } from '../codigo-fonte/src/lib/finance.ts'
 import { daysLeft, defaultEndTime, endTimeInvalid, specialBlocksOn, specialDayTime, upcomingSpecialDays, weekBars } from '../codigo-fonte/src/lib/specialDays.ts'
@@ -830,6 +830,17 @@ test('workspace notes use the database limit', () => {
   const at = (text: string) => { const d = base(); d.notes[0].text = text; return parseAppData(clone(d)) }
   assert.ok(at('x'.repeat(NOTE_TEXT_MAX)))
   assert.equal(at('x'.repeat(NOTE_TEXT_MAX + 1)), null)
+})
+
+test('shared workspaces use the same limits as private ones', () => {
+  const sql = readFileSync(new URL('../supabase/migrations/20261222000000_shared_workspaces.sql', import.meta.url), 'utf8')
+  const table = (name: string) => new RegExp(`create table public\\.${name} \\(([\\s\\S]*?)\\n\\);`).exec(sql)![1]
+  const tasks = table('shared_tasks'), notes = table('shared_notes')
+  assert.ok(Number(/char_length\(title\) between 1 and (\d+)/.exec(tasks)![1]) >= TASK_TITLE_MAX)
+  assert.ok(tasks.includes(`char_length(notes) <= ${TASK_NOTES_MAX}`))
+  assert.ok(notes.includes(`char_length(text) <= ${NOTE_TEXT_MAX}`))
+  for (const p of PRIORITIES) assert.ok(tasks.includes(`'${p}'`), p)
+  for (const e of LK) assert.ok(tasks.includes(`'${e}'`), e)
 })
 
 const reminder = (over: Partial<ReminderItem> = {}): ReminderItem => ({ id: 'r', title: 'Teste', date: '2026-11-02', time: '09:00', repeat: 'none', lead: '', until: '', doneUntil: '', doneAt: '', ...over })
