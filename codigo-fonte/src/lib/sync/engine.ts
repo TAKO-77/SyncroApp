@@ -5,6 +5,7 @@ import { emptyData, parseAppData } from '../schema'
 import { deviceLanguage } from '../i18n/useT'
 import { LEGACY_KEY, cacheKey, readData, setCommitListener, useStore } from '../../store/useStore'
 import type { AppData, WorkspaceMember } from '../../types'
+import { listen, stopListening } from './live'
 import { withoutShared } from './shared'
 import { PROFILE_ID, SHARED_TABLES, TABLES, applyRemote, applySharedPull, coalesce, diffRows, emptyRows, fromRows, heldDeletes, isShared, mergeWithServer, splitKey, toRows, type Row, type Rows, type SharedPull, type SharedTable, type SyncOp, type Table } from './rows'
 
@@ -41,6 +42,11 @@ let flushTimer: number | undefined
 let retryTimer: number | undefined
 let retryDelay = 5000
 let pullTimer: number | undefined
+let liveTimer: number | undefined
+// Announced changes not read yet: workspace ids, and null for the list of workspaces itself.
+let announced = new Set<string | null>()
+// Other people are waiting for changes to shared content, so they leave sooner.
+const FLUSH_MS = 600, SHARED_FLUSH_MS = 100, LIVE_MS = 60
 const keys = (id: string) => ({ outbox: `syncro-outbox:${id}`, pulled: `syncro-pulled:${id}`, rejected: `syncro-rejected:${id}`, shared: `syncro-shared:${id}` })
 /** Pending uploads saved for this account on this device. */
 export const pendingOps = (id: string) => Object.keys(userId === id ? outbox : read<Record<string, QueuedOp>>(keys(id).outbox, {})).length
@@ -67,7 +73,7 @@ function enqueue(ops: SyncOp[]) {
   }
   saveOutbox()
   clearTimeout(flushTimer)
-  flushTimer = window.setTimeout(() => void flush(), 600)
+  flushTimer = window.setTimeout(() => void flush(), ops.some(op => isShared(op.table)) ? SHARED_FLUSH_MS : FLUSH_MS)
 }
 
 
@@ -307,8 +313,12 @@ function dropLost(lost: Set<string>): string[] {
   return again
 }
 
-/** Reads the caller's shared workspaces, without changing anything here. */
-async function readShared(uid: string) {
+/** Reads the caller's shared workspaces, without changing anything here. With `only`, reads the content of just those and of new ones. */
+async function readShared(uid: string, only?: Set<string | null>) {
+  const cursors = read<SharedCursors>(keys(uid).shared, {}), seen = Date.now()
+  // The announced workspaces are read at the same time as the list; the policies refuse any that was lost.
+  const early = new Map([...only ?? []].filter(id => id !== null).map(id => [id, fetchShared(id, cursors[id])]))
+  for (const reading of early.values()) reading.catch(() => undefined)
   const { data: list, error } = await supabase.from('shared_workspaces').select('id, name, owner_id').eq('status', 'active').order('name').order('id')
   if (error) throw error
   const members = new Map<string, WorkspaceMember[]>()
@@ -317,45 +327,79 @@ async function readShared(uid: string) {
     if (membersError) throw membersError
     for (const m of data as { workspace_id: string; user_id: string; name: string }[]) members.set(m.workspace_id, [...(members.get(m.workspace_id) ?? []), { id: m.user_id, name: m.name }])
   }
-  const cursors = read<SharedCursors>(keys(uid).shared, {}), seen = Date.now()
   const pulls: SharedPull[] = []
-  for (const w of list) pulls.push(await fetchShared(w.id, cursors[w.id]))
+  for (const w of list) if (!only || early.has(w.id) || !cursors[w.id]) pulls.push(await (early.get(w.id) ?? fetchShared(w.id, cursors[w.id])))
   return { list, members, cursors, seen, pulls }
 }
 
-/** Applies private and shared changes together and then moves the cursors. */
-function applyAll(uid: string, changes: { table: Table; row: Row }[], since: string | null, { list, members, cursors, seen, pulls }: Awaited<ReturnType<typeof readShared>>) {
+/** Applies private and shared changes together and then moves the cursors. `own` is null when only shared content was read. */
+function applyAll(uid: string, own: { changes: { table: Table; row: Row }[]; since: string | null } | null, { list, members, cursors, seen, pulls }: Awaited<ReturnType<typeof readShared>>) {
   const { data } = useStore.getState()
   const current = new Set(list.map(w => String(w.id)))
   const lost = new Set([...data.workspaces.filter(w => w.shared).map(w => w.id), ...Object.keys(cursors)].filter(id => !current.has(id)))
   if (!list.length && !lost.size) {
-    applyPrivate(uid, changes, since)
+    listen(uid, [], onAnnounced)
+    if (own) applyPrivate(uid, own.changes, own.since)
     useSync.setState({ sharedAt: Date.now() })
     return
   }
   const again = lost.size ? dropLost(lost) : []
   const workspaces = [...data.workspaces.filter(w => !w.shared), ...list.map(w => ({ id: String(w.id), name: String(w.name), shared: { ownerId: String(w.owner_id), members: members.get(w.id) ?? [] } }))]
-  const next = parseAppData(applySharedPull(data, workspaces, pulls, new Set(Object.keys(outbox)), changes))
+  const next = parseAppData(applySharedPull(data, workspaces, pulls, new Set(Object.keys(outbox)), own?.changes))
   if (!next) throw new Error('invalid data')
   if (!sameContent(next, data)) useStore.getState().applyRemote(next, sameContent(withoutShared(next), withoutShared(data)))
-  write(keys(uid).pulled, latest(changes, since))
+  if (own) write(keys(uid).pulled, latest(own.changes, own.since))
+  // An item that left a shared workspace may be in the private rows now.
+  else if (next.tasks.length < data.tasks.length || next.notes.length < data.notes.length) pullAgain = true
   // Private rows hidden behind shared ones with the same id show again.
   if (lost.size) forgetPrivate(uid)
-  write(keys(uid).shared, Object.fromEntries(pulls.map(p => [p.id, { since: latest(p.changes, p.full ? null : cursors[p.id].since), seen }])))
+  const kept = Object.entries(cursors).filter(([id]) => current.has(id))
+  write(keys(uid).shared, Object.fromEntries([...kept, ...pulls.map(p => [p.id, { since: latest(p.changes, p.full ? null : cursors[p.id].since), seen }])]))
   if (again.length) forgetShared(uid, again)
   useSync.setState({ sharedAt: Date.now() })
+  listen(uid, [...current], onAnnounced, own !== null)
 }
 
 const latest = (changes: { row: Row }[], fallback: string | null) =>
   changes.reduce<string | null>((max, { row }) => { const t = String(row.updated_at ?? ''); return !max || t > max ? t : max }, fallback)
 
 export function pull(): Promise<void> {
-  if (pulling) { pullAgain = true; return pulling }
-  pulling = runPull().finally(() => {
-    pulling = null
-    if (pullAgain) { pullAgain = false; void pull() }
-  })
+  // What is running may only read announced workspaces, so wait for the full pull that follows it.
+  if (pulling) { pullAgain = true; return pulling.then(() => pulling ?? undefined) }
+  // Reads everything, announced or not.
+  announced.clear()
+  pulling = runPull().finally(pullDone)
   return pulling
+}
+function pullDone() {
+  pulling = null
+  if (pullAgain) { pullAgain = false; void pull() } else if (announced.size) pullAnnounced()
+}
+
+/** The server announced a change to a shared workspace. Several at once are read together. */
+function onAnnounced(workspaceId: string | null) {
+  if (!userId) return
+  announced.add(workspaceId)
+  clearTimeout(liveTimer)
+  liveTimer = window.setTimeout(pullAnnounced, LIVE_MS)
+}
+/** Reads only the announced workspaces, which is much faster than a full pull. */
+function pullAnnounced() {
+  if (!pulling && announced.size) pulling = runAnnounced().finally(pullDone)
+}
+async function runAnnounced() {
+  const uid = userId, gen = generation
+  if (!uid) return
+  if (flushing) await flushing
+  const uploadsBefore = uploads, only = announced
+  announced = new Set()
+  try {
+    const shared = await readShared(uid, only)
+    if (gen !== generation) return
+    // Something was uploaded meanwhile, so what was read may be older: read it again.
+    if (uploads !== uploadsBefore) { for (const id of only) announced.add(id); return }
+    applyAll(uid, null, shared)
+  } catch { /* the regular pull tries again and reports the problem */ }
 }
 
 /** Compares the rebuilt documents, not the rows received: positions are renumbered locally, so a gap on the server is not a change. */
@@ -388,7 +432,7 @@ async function runPull() {
     }
     if (gen !== generation) return
     if (uploads !== uploadsBefore) { pullAgain = true; return }
-    applyAll(uid, changes, since, shared)
+    applyAll(uid, { changes, since }, shared)
     if (!Object.keys(outbox).length && !useSync.getState().rejected) useSync.setState({ status: 'synced', lastSync: new Date().toISOString() })
   } catch {
     useSync.setState({ status: navigator.onLine ? 'error' : 'offline' })
@@ -415,7 +459,9 @@ export function stopSync() {
   removeEventListener('focus', onFocus)
   removeEventListener('online', onOnline)
   document.removeEventListener('visibilitychange', onVisible)
-  clearInterval(pullTimer); clearTimeout(flushTimer); clearTimeout(retryTimer)
+  clearInterval(pullTimer); clearTimeout(flushTimer); clearTimeout(retryTimer); clearTimeout(liveTimer)
+  stopListening()
+  announced.clear()
   generation++
   userId = null; outbox = {}
   setCommitListener(() => {})
