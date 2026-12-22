@@ -129,6 +129,30 @@ begin
   update public.shared_notes set deleted = true where workspace_id = ws and id = 'live1';
   update public.shared_notes set deleted = false where workspace_id = ws and id = 'gone1';
   update public.shared_notes set deleted = true where workspace_id = ws and id <> 'n1';
+  -- Deleted rows have a limit too, keep no text, and belong to whoever brings them back.
+  insert into public.shared_notes (workspace_id, id, deleted) select ws, 'more' || i, true from generate_series(1, 2500) i;
+  assert (select count(*) from public.shared_notes) <= 2500, 'endless deleted notes';
+  assert exists (select 1 from public.shared_notes where id = 'n1' and not deleted), 'a note in use was removed';
+  insert into public.shared_notes (workspace_id, id, text, deleted) values (ws, 'hidden', 'x', true);
+  assert (select text from public.shared_notes where id = 'hidden') = '', 'deleted note keeps its text';
+  begin insert into public.shared_notes (workspace_id, id, text) select ws, 'long' || i, repeat('x', 5000) from generate_series(1, 201) i; raise exception 'FAIL: too much text'; exception when check_violation then assert sqlerrm = 'workspace_text_limit', sqlerrm; end;
+  begin insert into public.shared_notes (workspace_id, id, text) select ws, 'long' || i, repeat(chr(1), 5000) from generate_series(1, 40) i; raise exception 'FAIL: too much text once saved'; exception when check_violation then assert sqlerrm = 'workspace_text_limit', sqlerrm; end;
+  begin insert into public.shared_notes (workspace_id, id) values (ws, 'a"b'); raise exception 'FAIL: odd id'; exception when check_violation then null; end;
+  begin insert into storage.objects (bucket_id, name) values ('shared-note-images', ws || '/x/y.jpg'); raise exception 'FAIL: image in a folder below'; exception when insufficient_privilege then null; end;
+end $$;
+
+-- Over the limit from before it existed: it can shrink but not grow.
+reset role;
+alter table public.shared_notes disable trigger text_limit_insert;
+insert into public.shared_notes (workspace_id, id, text) select current_setting('test.ws')::uuid, 'old' || i, repeat('x', 5000) from generate_series(1, 210) i;
+alter table public.shared_notes enable trigger text_limit_insert;
+set local role authenticated;
+do $$
+begin
+  update public.shared_notes set text = 'x' where id = 'old1';
+  update public.shared_tasks set done = true where id = 't4';
+  begin update public.shared_notes set text = repeat('x', 5) where id = 'old1'; raise exception 'FAIL: grew over the limit'; exception when check_violation then null; end;
+  update public.shared_notes set deleted = true where id like 'old%';
 end $$;
 
 -- An expired code, and the limit of 8 members.
@@ -175,6 +199,9 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000
 do $$
 declare ws uuid := current_setting('test.ws')::uuid; private_id text;
 begin
+  update public.shared_tasks set deleted = true where id = 't4';
+  update public.shared_tasks set deleted = false where id = 't4';
+  assert (select created_by from public.shared_tasks where id = 't4') = auth.uid(), 'whoever brings a task back is its author';
   update public.shared_tasks set deleted = true where id = 't4';
   begin update public.shared_tasks set due = 'infinity' where id = 't1'; raise exception 'FAIL: endless date'; exception when check_violation then null; end;
   begin update public.shared_tasks set position = 'NaN' where id = 't1'; raise exception 'FAIL: position is not a number'; exception when check_violation then null; end;
