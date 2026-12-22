@@ -15,7 +15,7 @@ import { notifiedMembers, tasksNotifying, toggleNotified } from '../codigo-fonte
 import { WEEK_RANGE, clipToWeek, weekScale } from '../codigo-fonte/src/lib/agendaFit.ts'
 import { eventsOn } from '../codigo-fonte/src/lib/recurrence.ts'
 import { noticeTarget, reminderText, remindersBetween } from '../codigo-fonte/src/lib/reminders.ts'
-import { LANGUAGES as SERVER_LANGUAGES, expirySeconds, isPushEndpoint, languageOf, localMinutes, noticeTarget as serverTarget, reminderAlertsAt, reminderText as serverText, remindersAt, sameSecret, sharedTasksFor, type ReminderRow } from '../supabase/functions/send-reminders/rules.ts'
+import { LANGUAGES as SERVER_LANGUAGES, expirySeconds, isPushEndpoint, languageOf, localMinutes, noticeTarget as serverTarget, reminderAlertsAt, reminderText as serverText, remindersAt, sameSecret, sharedTasksByMember, type ReminderRow } from '../supabase/functions/send-reminders/rules.ts'
 import { addSubtaskDraft, applySubtaskEdits, hasBlankSubtask, splitSubtasks, withoutTask } from '../codigo-fonte/src/lib/subtasks.ts'
 import { NOTE_TEXT_MAX, TASK_NOTES_MAX, taskNotesError } from '../codigo-fonte/src/lib/taskNotes.ts'
 import { parseAppData } from '../codigo-fonte/src/lib/schema.ts'
@@ -976,6 +976,20 @@ test('a private copy of a shared task stays hidden, so ids are never repeated', 
   assert.deepEqual(fromRows(rows, d).tasks.filter(t => t.id === 's1').map(t => t.workspaceId), [WS])
 })
 
+test('a shared item somebody else added never hides or takes along a private one', () => {
+  const d = withShared(), rows = toRows(d), row = rows.shared_tasks[`${WS}/s1`]
+  const read = (created_by: string | null, extra: { table: 'shared_tasks'; row: object }[] = []) => {
+    const local = structuredClone(rows); local.tasks.s1 = { ...rows.tasks.t1, id: 's1', title: 'Minha' }
+    return fromRows(applyRemote(local, [{ table: 'shared_tasks', row: { ...row, created_by } }, ...extra] as never, new Set()), d, 'me').tasks.filter(t => t.id === 's1')
+  }
+  assert.deepEqual(read('me').map(t => [t.workspaceId, t.by]), [[WS, 'me']], 'an old copy of what I shared stays hidden')
+  for (const other of ['other', null]) assert.deepEqual(read(other).map(t => [t.t, t.pos]), [['Minha', undefined]])
+  const tasks = [{ ...d.tasks[0], id: 'p', parentId: undefined, workspaceId: WS, pos: 1 }, { ...d.tasks[0], id: 'c', parentId: 'p', workspaceId: 'geral' }]
+  assert.deepEqual(withoutTask(tasks, 'p').map(t => t.id), ['c'])
+  assert.equal(splitSubtasks(tasks).children.size, 0)
+  assert.ok(diffRows(rows, toRows(fromRows(applyRemote(rows, [{ table: 'shared_tasks', row: { ...row, created_by: 'other' } }], new Set()), d, 'me'))).every(op => op.id !== `${WS}/s1`), 'reading the author uploads nothing')
+})
+
 test('saving a task writes only the fields changed in the editor', () => {
   const opened = withShared().tasks.find(t => t.id === 's2')!
   const now = { ...opened, t: 'Leite magro', p: 'urgente' as const, pos: 9 }
@@ -1414,12 +1428,12 @@ test('Windows and the server notify the same people of shared tasks', () => {
   for (const user of [...members, 'stranger']) {
     const windows = tasksNotifying(d, user).map(t => t.id)
     assert.ok(windows.includes('own'), 'private tasks always notify')
-    const server = sharedTasksFor(rows, new Map([['s1', members]]), user).map(t => t.id)
+    const server = (sharedTasksByMember(rows, new Map([['s1', members]])).get(user) ?? []).map(t => t.id)
     assert.deepEqual(server, windows.filter(id => id !== 'own').map(id => `shared:s1:${id}`), user)
     if (user === 'stranger') assert.deepEqual(server, [])
   }
   assert.deepEqual(tasksNotifying(d, 'a').map(t => t.id), ['own', 'k0', 'k1', 'k3', 'k5', 'k6'])
-  const [due] = remindersAt(sharedTasksFor(rows, new Map([['s1', members]]), 'a'), Date.UTC(2026, 10, 4, 10, 0) / 60000)
+  const [due] = remindersAt(sharedTasksByMember(rows, new Map([['s1', members]])).get('a')!, Date.UTC(2026, 10, 4, 10, 0) / 60000)
   assert.deepEqual([due.taskId, due.kind, serverTarget([due])], ['shared:s1:k0', 'due', 'tarefas'])
 })
 
@@ -1436,8 +1450,9 @@ test('the choice of who is notified is saved, merged and dropped when the task m
   const edit = (change: object) => { const t = structuredClone(prev.tasks[0]); applyTaskEdits(t, prev.tasks[0], { ...prev.tasks[0], ...change }); return t.notify }
   assert.deepEqual([edit({ workspaceId: 's2', notify: undefined }), edit({ workspaceId: 's2', notify: ['b'] }), edit({ workspaceId: 's2', notify: ['a'] })], [undefined, ['b'], ['a']], 'the same person can be chosen again')
   const d = structuredClone(prev), [parent] = d.tasks
-  d.tasks.push(task({ id: 'n2', parentId: 'n1', notify: ['b'] })); parent.workspaceId = 's2'
-  applySubtaskEdits(d, parent, [{ id: 'n2', t: 'X', d: false }], [{ id: 'n2', t: 'X', d: false }], '2026-11-01')
+  d.tasks.push(task({ id: 'n2', parentId: 'n1', notify: ['b'], pos: 2 }), { ...task({ id: 'own', parentId: 'n1' }), workspaceId: 'geral' }); parent.workspaceId = 's2'
+  applySubtaskEdits(d, parent, [{ id: 'n2', t: 'X', d: false }], [{ id: 'n2', t: 'X', d: false }], '2026-11-01', 's1')
+  assert.equal(d.tasks[2].workspaceId, 'geral', 'a private task is never taken along by a shared one with the same id')
   assert.deepEqual([d.tasks[1].workspaceId, d.tasks[1].notify], ['s2', undefined])
 })
 

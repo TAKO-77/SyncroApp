@@ -23,17 +23,24 @@ export function splitSubtasks(tasks: Task[]): { main: Task[]; children: Map<stri
   return { main, children }
 }
 
+/** Where a task is, to match subtasks: a shared one never belongs to a task elsewhere that has the same id. */
+export const taskPlace = (t: Task) => (t.pos === undefined ? '' : t.workspaceId ?? '')
+const placeKey = (t: Task, id: string) => `${taskPlace(t)}/${id}`
+
 /** Finds the main task of a subtask, or undefined for a task shown as a main task (see `splitSubtasks`). */
 export function mainTaskFinder(tasks: Task[]): (t: Task) => Task | undefined {
-  const byId = new Map(tasks.map(t => [t.id, t]))
+  const byId = new Map(tasks.map(t => [placeKey(t, t.id), t]))
   return t => {
-    const parent = t.parentId && t.parentId !== t.id ? byId.get(t.parentId) : undefined
+    const parent = t.parentId && t.parentId !== t.id ? byId.get(placeKey(t, t.parentId)) : undefined
     return parent && !parent.parentId ? parent : undefined
   }
 }
 
 /** The list without the task and its subtasks. */
-export const withoutTask = (tasks: Task[], id: string) => tasks.filter(t => t.id !== id && t.parentId !== id)
+export function withoutTask(tasks: Task[], id: string): Task[] {
+  const place = tasks.filter(t => t.id === id).map(taskPlace)[0]
+  return tasks.filter(t => t.id !== id && !(t.parentId === id && taskPlace(t) === place))
+}
 
 export const hasBlankSubtask = (drafts: SubtaskDraft[]) => drafts.some(s => !s.t.trim())
 
@@ -46,11 +53,12 @@ export function addSubtaskDraft(drafts: SubtaskDraft[], title: string, id: strin
 /**
  * Applies what the editor of `parent` changed (`drafts` against `base`, the list when it opened) to the
  * tasks. Only the fields changed here are written, so a sync that arrived meanwhile is kept. Subtasks
- * stay in the workspace of their main task.
+ * stay in the workspace of their main task; `from` is its `taskPlace` before it was edited.
  */
-export function applySubtaskEdits(d: AppData, parent: Task, base: SubtaskDraft[], drafts: SubtaskDraft[], today: string) {
+export function applySubtaskEdits(d: AppData, parent: Task, base: SubtaskDraft[], drafts: SubtaskDraft[], today: string, from = taskPlace(parent)) {
+  const belongs = (t: Task) => t.parentId === parent.id && taskPlace(t) === from
   const before = new Map(base.map(s => [s.id, s])), kept = new Set(drafts.map(s => s.id))
-  d.tasks = d.tasks.filter(t => !(t.parentId === parent.id && before.has(t.id) && !kept.has(t.id)))
+  d.tasks = d.tasks.filter(t => !(belongs(t) && before.has(t.id) && !kept.has(t.id)))
   for (const s of drafts) {
     const b = before.get(s.id), t = s.t.trim()
     if (!b) { d.tasks.push(newTask(s.id, { t, d: s.d, workspaceId: parent.workspaceId, parentId: parent.id })); continue }
@@ -59,5 +67,5 @@ export function applySubtaskEdits(d: AppData, parent: Task, base: SubtaskDraft[]
     if (t !== b.t) current.t = t
     if (s.d !== b.d) markDone(current, s.d, today)
   }
-  for (const t of d.tasks) if (t.parentId === parent.id && t.workspaceId !== parent.workspaceId) { t.workspaceId = parent.workspaceId; delete t.notify }
+  for (const t of d.tasks) if (belongs(t) && t.workspaceId !== parent.workspaceId) { t.workspaceId = parent.workspaceId; delete t.notify }
 }

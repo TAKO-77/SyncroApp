@@ -68,7 +68,7 @@ export default function App() {
   }, [sharedReady])
   useEffect(() => {
     // Once per session, after start-up sync has had time to run.
-    const timer = setTimeout(() => { void tidyShared().then(cleanUpNoteImages).catch(() => undefined) }, 15000)
+    const timer = setTimeout(() => { void tidyShared().catch(() => undefined).then(cleanUpNoteImages).catch(() => undefined) }, 15000)
     return () => clearTimeout(timer)
   }, [])
   const invite = useInvite(s => s.code)

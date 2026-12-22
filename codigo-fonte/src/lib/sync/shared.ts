@@ -86,7 +86,7 @@ export function placeShared(prev: AppData, next: AppData) {
     const from = new Map(old.map(x => [x.id, x.workspaceId])), groups = new Map<string, Placed[]>()
     for (const x of items) {
       const id = x.workspaceId ?? 'geral'
-      if (!ids.has(id) || (from.has(x.id) && from.get(x.id) !== id)) delete x.pos
+      if (!ids.has(id) || (from.has(x.id) && from.get(x.id) !== id)) { delete x.pos; delete x.by }
       if (!ids.has(id) && 'notify' in x) delete x.notify
       if (ids.has(id)) groups.set(id, [...(groups.get(id) ?? []), x])
     }

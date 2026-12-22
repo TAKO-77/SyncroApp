@@ -3,11 +3,11 @@ import { supabase } from '../supabase'
 import { readItem, readJson as read, remindersCheckedKey, removeItem, writeItem, writeJson as write } from '../storage'
 import { emptyData, parseAppData } from '../schema'
 import { deviceLanguage } from '../i18n/useT'
-import { LEGACY_KEY, cacheKey, readData, setCommitListener, useStore } from '../../store/useStore'
+import { LEGACY_KEY, cacheKey, isCached, readData, setCommitListener, useStore } from '../../store/useStore'
 import type { AppData, WorkspaceMember } from '../../types'
 import { listen, stopListening } from './live'
 import { withoutShared } from './shared'
-import { PROFILE_ID, SHARED_TABLES, TABLES, applyRemote, applySharedPull, coalesce, diffRows, emptyRows, fromRows, heldDeletes, isShared, mergeWithServer, splitKey, toRows, type Row, type Rows, type SharedPull, type SharedTable, type SyncOp, type Table } from './rows'
+import { PROFILE_ID, SHARED_TABLES, TABLES, applyRemote, applySharedPull, coalesce, diffRows, emptyRows, fromRows, heldDeletes, isShared, mergeWithServer, splitKey, toRows, withoutAuthor, type Row, type Rows, type SharedPull, type SharedTable, type SyncOp, type Table } from './rows'
 
 // Local-first sync: every change is applied to the local cache immediately and queued in
 // an outbox that is uploaded in the background. Remote changes are pulled by updated_at.
@@ -47,7 +47,9 @@ let liveTimer: number | undefined
 let announced = new Set<string | null>()
 // Other people are waiting for changes to shared content, so they leave sooner.
 const FLUSH_MS = 600, SHARED_FLUSH_MS = 100, LIVE_MS = 60
-const keys = (id: string) => ({ outbox: `syncro-outbox:${id}`, pulled: `syncro-pulled:${id}`, rejected: `syncro-rejected:${id}`, shared: `syncro-shared:${id}` })
+const keys = (id: string) => ({ outbox: `syncro-outbox:${id}`, pulled: `syncro-pulled:${id}`, rejected: `syncro-rejected:${id}`, shared: `syncro-shared-2:${id}` })
+// The first cursors, from before shared items had an author; without them everything is read again once.
+const oldSharedKey = (id: string) => `syncro-shared:${id}`
 /** Pending uploads saved for this account on this device. */
 export const pendingOps = (id: string) => Object.keys(userId === id ? outbox : read<Record<string, QueuedOp>>(keys(id).outbox, {})).length
 /** Changes the server refused; they are kept so they are not lost silently. */
@@ -133,7 +135,7 @@ const inGroups = async <T>(items: T[], size: number, run: (group: T[]) => Promis
 }
 const outcome = (ops: QueuedOp[], code?: string): UploadResult =>
   isPermanent(code) ? { done: [], rejected: ops, retry: false } : { done: [], rejected: [], retry: true }
-const sharedRow = (op: QueuedOp): Row => ({ ...op.row, deleted: false })
+const sharedRow = (op: QueuedOp): Row => ({ ...withoutAuthor(op.row), deleted: false })
 /** Every value except the keys, which the database does not let anyone change. */
 const sharedValues = (op: QueuedOp): Row => { const { workspace_id: _workspace, id: _id, ...values } = sharedRow(op); return values }
 
@@ -149,7 +151,7 @@ async function addShared(table: SharedTable, ops: QueuedOp[]): Promise<UploadRes
     const key = splitKey(op.id)
     if (op.sent) {
       // An earlier attempt may have added it, and others may have edited it since: send only what changed here.
-      const values = Object.fromEntries(Object.entries(op.row).filter(([f, v]) => JSON.stringify(v) !== JSON.stringify(op.sent![f])))
+      const values = Object.fromEntries(Object.entries(withoutAuthor(op.row)).filter(([f, v]) => JSON.stringify(v) !== JSON.stringify(op.sent![f])))
       const { data, error } = await supabase.from(table).update({ ...values, deleted: false }).eq('workspace_id', key.workspaceId).eq('id', key.id).eq('deleted', false).select('id')
       uploads++
       if (error) return outcome([op], error.code)
@@ -369,16 +371,17 @@ function applyAll(uid: string, own: { changes: { table: Table; row: Row }[]; sin
   }
   const again = lost.size ? dropLost(lost, new Map(data.workspaces.map(w => [w.id, w.name]))) : []
   const workspaces = [...data.workspaces.filter(w => !w.shared), ...list.map(w => ({ id: String(w.id), name: String(w.name), shared: { ownerId: String(w.owner_id), members: members.get(w.id) ?? [] } }))]
-  const next = parseAppData(applySharedPull(data, workspaces, pulls, new Set(Object.keys(outbox)), own?.changes))
+  const next = parseAppData(applySharedPull(data, workspaces, pulls, new Set(Object.keys(outbox)), own?.changes, uid))
   if (!next) throw new Error('invalid data')
   if (!sameContent(next, data)) useStore.getState().applyRemote(next, sameContent(withoutShared(next), withoutShared(data)))
-  if (own) write(keys(uid).pulled, latest(own.changes, own.since))
+  // Without room to save the document here, the next start needs these changes again.
+  if (own && isCached()) write(keys(uid).pulled, latest(own.changes, own.since))
   // An item that left a shared workspace may be in the private rows now.
-  else if (next.tasks.length < data.tasks.length || next.notes.length < data.notes.length) pullAgain = true
+  if (!own && (next.tasks.length < data.tasks.length || next.notes.length < data.notes.length)) pullAgain = true
   // Private rows hidden behind shared ones with the same id show again.
   if (lost.size) forgetPrivate(uid)
   const kept = Object.entries(cursors).filter(([id]) => current.has(id))
-  write(keys(uid).shared, Object.fromEntries([...kept, ...pulls.map(p => [p.id, { since: latest(p.changes, p.full ? null : cursors[p.id].since), seen }])]))
+  write(keys(uid).shared, Object.fromEntries([...kept, ...(isCached() ? pulls : []).map(p => [p.id, { since: latest(p.changes, p.full ? null : cursors[p.id].since), seen }])]))
   if (again.length) forgetShared(uid, again)
   useSync.setState({ sharedAt: Date.now() })
   listen(uid, [...current], onAnnounced, own !== null)
@@ -430,11 +433,12 @@ async function runAnnounced() {
 const sameContent = (a: AppData, b: AppData) => JSON.stringify([toRows(a), a.workspaces]) === JSON.stringify([toRows(b), b.workspaces])
 
 function applyPrivate(uid: string, changes: { table: Table; row: Row }[], since: string | null) {
-  write(keys(uid).pulled, latest(changes, since))
-  if (!changes.length) return
-  const { data } = useStore.getState()
-  const next = parseAppData(fromRows(applyRemote(toRows(data), changes, new Set(Object.keys(outbox))), data))
-  if (next && !sameContent(next, data)) useStore.getState().applyRemote(next)
+  if (changes.length) {
+    const { data } = useStore.getState()
+    const next = parseAppData(fromRows(applyRemote(toRows(data), changes, new Set(Object.keys(outbox))), data, uid))
+    if (next && !sameContent(next, data)) useStore.getState().applyRemote(next)
+  }
+  if (isCached()) write(keys(uid).pulled, latest(changes, since))
 }
 
 async function runPull() {
@@ -510,6 +514,7 @@ export type StartResult = { kind: 'ready' } | { kind: 'choose'; resolve: (choice
 function begin(id: string) {
   generation++
   userId = id
+  removeItem(oldSharedKey(id))
   setCommitListener((prev, next) => enqueue(diffRows(toRows(prev), toRows(next))))
   outbox = read<Record<string, QueuedOp>>(keys(id).outbox, {})
   seq = Math.max(0, ...Object.values(outbox).map(op => op.seq))
@@ -549,7 +554,9 @@ export async function startSync(id: string): Promise<StartResult> {
     archiveLegacy()
     return { kind: 'ready' }
   }
-  const cloud = parseAppData(fromRows(cloudRows, emptyData())) ?? emptyData()
+  const cloud = parseAppData(fromRows(cloudRows, emptyData()))
+  // Starting empty instead would delete the whole account on the server.
+  if (!cloud) throw new Error('invalid data')
   if (!legacy || !hasContent(legacy)) {
     finish(cloud, cloudRows)
     return { kind: 'ready' }

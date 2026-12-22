@@ -12,6 +12,7 @@ import type { MessageKey } from './i18n/translate'
 const PROBLEMS: Record<string, MessageKey> = {
   invite_invalid: 'espacos.error.invite', workspace_full: 'espacos.error.full', too_many_workspaces: 'espacos.error.tooMany',
   not_owner: 'espacos.error.gone', workspace_missing: 'espacos.error.gone', workspace_closed: 'espacos.error.gone', private_limit: 'espacos.error.privateLimit',
+  'row limit reached': 'espacos.error.tooBig', workspace_text_limit: 'espacos.error.tooBig',
 }
 const problem = (key: MessageKey) => new Error(tr().t(key))
 

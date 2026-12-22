@@ -38,10 +38,13 @@ const FIELDS: Record<Table, readonly string[]> = {
   finances: ['id', 'type', 'kind', 'name', 'amount', 'date', 'end_month', 'category_id', 'position'],
   special_days: ['id', 'name', 'category_id', 'start_date', 'end_date', 'time', 'end_time', 'notes', 'yearly', 'position'],
   workspace_notes: ['id', 'workspace_id', 'text', 'position'],
-  shared_tasks: ['workspace_id', 'id', 'title', 'due', 'due_time', 'priority', 'done', 'done_at', 'effort', 'parent_id', 'notes', 'position', 'notify'],
-  shared_notes: ['workspace_id', 'id', 'text', 'position'],
+  shared_tasks: ['workspace_id', 'id', 'title', 'due', 'due_time', 'priority', 'done', 'done_at', 'effort', 'parent_id', 'notes', 'position', 'notify', 'created_by'],
+  shared_notes: ['workspace_id', 'id', 'text', 'position', 'created_by'],
   reminders: ['id', 'title', 'date', 'time', 'frequency', 'every_hours', 'lead_time', 'end_date', 'done_until', 'done_at', 'position'],
 }
+
+/** The columns to upload: only the server sets who added a shared item. */
+export function withoutAuthor(row: Row): Row { const { created_by: _author, ...rest } = row; return rest }
 
 /** Keeps only the synced columns, in a fixed order, so rows can be compared as JSON. */
 function canonical(table: Table, row: Row): Row {
@@ -71,8 +74,8 @@ export function toRows(d: AppData): Rows {
     special_days: byId('special_days', d.days, (x, position) => ({ id: x.id, name: x.n, category_id: x.ty, start_date: x.s, end_date: x.e || null, time: x.h ?? '', end_time: x.h ? x.he ?? '' : '', notes: x.o ?? '', yearly: x.y, position })),
     workspace_notes: byId('workspace_notes', notes.filter(isPrivate), (n, position) => ({ id: n.id, workspace_id: n.workspaceId, text: n.text, position })),
     reminders: byId('reminders', d.reminders ?? [], (r, position) => ({ id: r.id, title: r.title, date: r.date, time: r.time, frequency: r.repeat, every_hours: r.repeat === 'hourly' ? Math.min(23, Math.max(1, Math.round(r.every || 1))) : 0, lead_time: r.lead, end_date: r.until || null, done_until: r.doneUntil, done_at: r.doneAt || null, position })),
-    shared_tasks: bySharedKey('shared_tasks', d.tasks.filter(t => !isPrivate(t)), t => ({ ...taskColumns(t), position: t.pos, notify: t.notify?.length ? t.notify : null })),
-    shared_notes: bySharedKey('shared_notes', notes.filter(n => !isPrivate(n)), n => ({ workspace_id: n.workspaceId, id: n.id, text: n.text, position: n.pos })),
+    shared_tasks: bySharedKey('shared_tasks', d.tasks.filter(t => !isPrivate(t)), t => ({ ...taskColumns(t), position: t.pos, notify: t.notify?.length ? t.notify : null, created_by: t.by ?? null })),
+    shared_notes: bySharedKey('shared_notes', notes.filter(n => !isPrivate(n)), n => ({ workspace_id: n.workspaceId, id: n.id, text: n.text, position: n.pos, created_by: n.by ?? null })),
   }
 }
 
@@ -86,14 +89,21 @@ const toTask = (t: Row): Task => ({ id: str(t.id), t: str(t.title), due: str(t.d
 const sharedOrdered = (rows: Record<string, Row>, workspaces: Set<string>) => Object.values(rows).filter(r => workspaces.has(str(r.workspace_id)))
   .sort((a, b) => str(a.workspace_id).localeCompare(str(b.workspace_id)) || Number(a.position) - Number(b.position) || (str(a.id) < str(b.id) ? -1 : 1))
 
-/** One item per id. Shared ones come first, so a private copy left by an old version of the app stays hidden. */
-function uniqueItems<T extends { id: string }>(own: T[], shared: T[]): T[] {
-  const seen = new Set<string>(), once = shared.filter(x => !seen.has(x.id) && !!seen.add(x.id))
-  return [...own.filter(x => !seen.has(x.id)), ...once]
+/**
+ * One item per id. A shared item this person added hides a private copy left by an old version of the
+ * app. One added by somebody else never hides anything of theirs: former members know the ids of
+ * what was moved out of a shared workspace. An item without author was added here and not read back yet.
+ */
+function uniqueItems<T extends { id: string; by?: string }>(own: T[], shared: T[], me: string): T[] {
+  const mine = (x: T) => !x.by || x.by === me, chosen = new Map<string, T>()
+  for (const x of shared) { const other = chosen.get(x.id); if (!other || (!mine(other) && mine(x))) chosen.set(x.id, x) }
+  const hides = (x: T | undefined) => !!x && mine(x), kept = own.filter(x => !hides(chosen.get(x.id))), ids = new Set(kept.map(x => x.id))
+  return [...kept, ...shared.filter(x => chosen.get(x.id) === x && !ids.has(x.id))]
 }
+const author = (r: Row) => (r.created_by ? { by: str(r.created_by) } : {})
 
-/** Rebuilds the AppData fields that are stored in the cloud; `base` supplies anything else, including which workspaces are shared. */
-export function fromRows(rows: Rows, base: AppData): AppData {
+/** Rebuilds the AppData fields that are stored in the cloud; `base` supplies anything else, including which workspaces are shared. `me` is the account. */
+export function fromRows(rows: Rows, base: AppData, me = ''): AppData {
   const p = rows.profiles[PROFILE_ID]
   const workspaces = ordered(rows.workspaces), shared = base.workspaces.filter(w => w.shared), ids = new Set(shared.map(w => w.id))
   return {
@@ -106,14 +116,14 @@ export function fromRows(rows: Rows, base: AppData): AppData {
     language: p && isLanguage(p.language) ? p.language : base.language,
     workspaces: [...workspaces.filter(w => !ids.has(str(w.id))).map(w => ({ id: str(w.id), name: str(w.name) })), ...shared],
     taskNotes: Object.fromEntries(workspaces.filter(w => w.notes).map(w => [str(w.id), str(w.notes)])),
-    tasks: uniqueItems(ordered(rows.tasks).map(toTask), sharedOrdered(rows.shared_tasks, ids).map(t => ({ ...toTask(t), pos: Number(t.position), ...(Array.isArray(t.notify) && t.notify.length ? { notify: t.notify as string[] } : {}) }))),
+    tasks: uniqueItems(ordered(rows.tasks).map(toTask), sharedOrdered(rows.shared_tasks, ids).map(t => ({ ...toTask(t), pos: Number(t.position), ...(Array.isArray(t.notify) && t.notify.length ? { notify: t.notify as string[] } : {}), ...author(t) })), me),
     cats: ordered(rows.event_categories).map(c => ({ id: str(c.id), name: str(c.name), color: str(c.color) })),
     dayCats: ordered(rows.day_categories).map(c => ({ id: str(c.id), name: str(c.name), color: str(c.color), ...(c.icon ? { icon: str(c.icon) } : {}) })),
     ev: ordered(rows.events).map(e => ({ id: str(e.id), title: str(e.title), date: str(e.date), start: str(e.start_time), end: str(e.end_time), rep: e.rep as Rep, cat: str(e.category_id), done: (e.done ?? {}) as Record<string, boolean>, ...(e.days ? { days: e.days as number[] } : {}), ...(e.color ? { color: str(e.color) } : {}), ...(e.exceptions ? { ex: e.exceptions as AppData['ev'][number]['ex'] } : {}) })),
     fin: ordered(rows.finances).map(f => ({ id: str(f.id), t: f.type as 'in' | 'out', k: f.kind as 'rec' | 'one', n: str(f.name), a: Number(f.amount), date: str(f.date), end: str(f.end_month), c: str(f.category_id) })),
     days: ordered(rows.special_days).map(x => ({ id: str(x.id), n: str(x.name), ty: str(x.category_id), s: str(x.start_date), e: str(x.end_date), h: str(x.time), he: str(x.end_time), o: str(x.notes), y: Boolean(x.yearly) })),
     notes: uniqueItems<WorkspaceNote>(ordered(rows.workspace_notes).map(n => ({ id: str(n.id), workspaceId: str(n.workspace_id), text: str(n.text) })),
-      sharedOrdered(rows.shared_notes, ids).map(n => ({ id: str(n.id), workspaceId: str(n.workspace_id), text: str(n.text), pos: Number(n.position) }))),
+      sharedOrdered(rows.shared_notes, ids).map(n => ({ id: str(n.id), workspaceId: str(n.workspace_id), text: str(n.text), pos: Number(n.position), ...author(n) })), me),
     reminders: ordered(rows.reminders).map(r => ({ id: str(r.id), title: str(r.title), date: str(r.date), time: str(r.time), repeat: r.frequency as ReminderRepeat, ...(Number(r.every_hours) ? { every: Number(r.every_hours) } : {}), lead: str(r.lead_time) as ReminderLead, until: str(r.end_date), doneUntil: str(r.done_until), doneAt: str(r.done_at) })),
   }
 }
@@ -125,7 +135,7 @@ export function diffRows(prev: Rows, next: Rows): SyncOp[] {
     const a = prev[table], b = next[table]
     for (const [id, row] of Object.entries(b)) {
       if (!a[id]) { ops.push({ table, id, row, deleted: false }); continue }
-      const fields = FIELDS[table].filter(f => JSON.stringify(a[id][f]) !== JSON.stringify(row[f]))
+      const fields = FIELDS[table].filter(f => f !== 'created_by' && JSON.stringify(a[id][f]) !== JSON.stringify(row[f]))
       if (!fields.length) continue
       const maps: Record<string, MapPatch> = {}
       for (const f of fields) { const p = mapPatch(a[id][f], row[f]); if (p) maps[f] = p }
@@ -209,7 +219,7 @@ export interface SharedPull { id: string; full: boolean; changes: { table: Share
  * of any other shared workspace leaves this device, because access to it was lost. Private rows come in
  * the same step: an item that moved out of a shared workspace is hidden until its old copy is gone.
  */
-export function applySharedPull(data: AppData, workspaces: TaskWorkspace[], pulls: SharedPull[], pending: Set<string>, own: { table: Table; row: Row }[] = []): AppData {
+export function applySharedPull(data: AppData, workspaces: TaskWorkspace[], pulls: SharedPull[], pending: Set<string>, own: { table: Table; row: Row }[] = [], me = ''): AppData {
   const merged = applyRemote(toRows(data), [...own, ...pulls.flatMap(p => p.changes)], pending)
   for (const { id, full, changes } of pulls) {
     if (!full) continue
@@ -218,7 +228,7 @@ export function applySharedPull(data: AppData, workspaces: TaskWorkspace[], pull
       if (splitKey(key).workspaceId === id && !present.has(`${table}:${key}`) && !pending.has(`${table}:${key}`)) delete merged[table][key]
     }
   }
-  return fromRows(merged, { ...data, workspaces })
+  return fromRows(merged, { ...data, workspaces }, me)
 }
 
 export const emptyRows = (): Rows => Object.fromEntries(ALL_TABLES.map(t => [t, {}])) as unknown as Rows
@@ -230,7 +240,8 @@ export function applyRemote(local: Rows, remote: { table: Table; row: Row }[], p
     const id = table === 'profiles' ? PROFILE_ID : isShared(table) ? sharedKey(str(row.workspace_id), str(row.id)) : String(row.id)
     if (pending.has(`${table}:${id}`)) continue
     if (row.deleted) delete next[table][id]
-    else next[table][id] = canonical(table, row)
+    // The author's account is gone: without this the item would look like it was added here.
+    else next[table][id] = canonical(table, isShared(table) && !row.created_by ? { ...row, created_by: 'unknown' } : row)
   }
   return next
 }

@@ -69,6 +69,7 @@ export const espacos = defineMessages({
     'espacos.error.tooMany': 'Já tens o máximo de espaços partilhados.',
     'espacos.error.gone': 'Este espaço já não existe ou já não tens acesso.',
     'espacos.error.privateLimit': 'O espaço tem demasiado conteúdo para voltar a ser privado. Apaga algumas tarefas ou notas e tenta de novo.',
+    'espacos.error.tooBig': 'O espaço tem demasiado conteúdo para ser partilhado. Apaga algumas tarefas ou notas e tenta de novo.',
   },
   en: {
     'espacos.share': 'Share',
@@ -136,6 +137,7 @@ export const espacos = defineMessages({
     'espacos.error.tooMany': 'You already have the maximum number of shared workspaces.',
     'espacos.error.gone': 'This workspace no longer exists or you no longer have access.',
     'espacos.error.privateLimit': 'The workspace has too much content to become private again. Delete some tasks or notes and try again.',
+    'espacos.error.tooBig': 'The workspace has too much content to be shared. Delete some tasks or notes and try again.',
   },
   de: {
     'espacos.share': 'Teilen',
@@ -203,6 +205,7 @@ export const espacos = defineMessages({
     'espacos.error.tooMany': 'Du hast bereits die Höchstzahl geteilter Bereiche.',
     'espacos.error.gone': 'Diesen Bereich gibt es nicht mehr oder du hast keinen Zugriff mehr.',
     'espacos.error.privateLimit': 'Der Bereich hat zu viel Inhalt, um wieder privat zu werden. Lösche einige Aufgaben oder Notizen und versuche es erneut.',
+    'espacos.error.tooBig': 'Der Bereich hat zu viel Inhalt, um geteilt zu werden. Lösche einige Aufgaben oder Notizen und versuche es erneut.',
   },
   fr: {
     'espacos.share': 'Partager',
@@ -270,5 +273,6 @@ export const espacos = defineMessages({
     'espacos.error.tooMany': 'Tu as déjà le nombre maximal d’espaces partagés.',
     'espacos.error.gone': 'Cet espace n’existe plus ou tu n’y as plus accès.',
     'espacos.error.privateLimit': 'L’espace a trop de contenu pour redevenir privé. Supprime des tâches ou des notes et réessaie.',
+    'espacos.error.tooBig': 'L’espace a trop de contenu pour être partagé. Supprime des tâches ou des notes et réessaie.',
   },
 })

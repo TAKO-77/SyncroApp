@@ -5,8 +5,9 @@ export function readItem(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
 }
 
-export function writeItem(key: string, value: string) {
-  try { localStorage.setItem(key, value) } catch { /* nothing saved */ }
+/** Returns whether it was saved. */
+export function writeItem(key: string, value: string): boolean {
+  try { localStorage.setItem(key, value); return true } catch { return false }
 }
 
 export function removeItem(key: string) {

@@ -16,7 +16,10 @@ export function readData(key: string): AppData | null {
   const raw = readItem(key)
   try { return raw ? parseAppData(JSON.parse(raw)) : null } catch { return null }
 }
-const persist = (userId: string | null, d: AppData) => { if (userId) writeItem(cacheKey(userId), JSON.stringify(d)) }
+let cached = true
+/** Whether the copy on this device has the data on screen; false when there was no room for it. */
+export const isCached = () => cached
+const persist = (userId: string | null, d: AppData) => { cached = !userId || writeItem(cacheKey(userId), JSON.stringify(d)) }
 
 export type Theme = 'dark' | 'light'
 // Sets the theme on <html> and the browser/PWA status bar colour (the --bg token of each theme).

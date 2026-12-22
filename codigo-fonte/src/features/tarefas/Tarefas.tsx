@@ -12,7 +12,7 @@ import { openInvite } from '../../store/invite'
 import { notifiedMembers, toggleNotified } from '../../lib/notifyMembers'
 import { SubtaskList } from './SubtaskList'
 import { AutoGrowTextarea } from '../../components/AutoGrowTextarea'
-import { addSubtaskDraft, applySubtaskEdits, hasBlankSubtask, splitSubtasks, withoutTask, type SubtaskDraft } from '../../lib/subtasks'
+import { addSubtaskDraft, applySubtaskEdits, hasBlankSubtask, splitSubtasks, taskPlace, withoutTask, type SubtaskDraft } from '../../lib/subtasks'
 import { TASK_NOTES_WARN, taskNotesCount, taskNotesError } from '../../lib/taskNotes'
 import { DatePicker } from '../../components/DatePicker'
 import { TimePicker } from '../../components/TimePicker'
@@ -66,7 +66,7 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
     if (!useStore.getState().data.tasks.some(t => t.id === ed.id)) {
       // Deleted by another person or device while it was open here.
       if (await confirmDialog({ title: tl('tarefas.gone.title'), message: tl('tarefas.gone.message'), confirmLabel: tl('tarefas.gone.recreate') })) update(d => {
-        const { pos: _pos, parentId: _parent, ...fields } = ed
+        const { pos: _pos, by: _by, parentId: _parent, ...fields } = ed
         const x: Task = { ...fields, id: uid('t'), t: v, workspaceId: d.workspaces.some(w => w.id === ed.workspaceId) ? ed.workspaceId : 'geral' }
         d.tasks.push(x)
         applySubtaskEdits(d, x, [], drafts.map((s, i) => ({ ...s, id: uid('t') + i })), today)
@@ -77,8 +77,9 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
     update(d => {
       const x = d.tasks.find(t => t.id === ed.id)
       if (!x) return
+      const from = taskPlace(x)
       applyTaskEdits(x, edBase, { ...ed, t: v })
-      if (!editingSubtask) applySubtaskEdits(d, x, edBaseSubtasks, drafts, today)
+      if (!editingSubtask) applySubtaskEdits(d, x, edBaseSubtasks, drafts, today, from)
     })
     setEd(null)
   }
@@ -90,7 +91,7 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   const [newWorkspaceName, setNewWorkspaceName] = useState('')
   const [sorts, setSorts] = useState<SortMap>(() => parseSortMap(readItem(WORKSPACE_SORT_KEY)))
   const [oldSort] = useState<SortBy>(() => parseSort(readItem(SORT_KEY)))
-  useEffect(() => writeJson(WORKSPACE_SORT_KEY, sorts), [sorts])
+  useEffect(() => void writeJson(WORKSPACE_SORT_KEY, sorts), [sorts])
   // Geral shows every workspace, so its custom order is kept apart from the order of data.tasks.
   const [geralOrder, setGeralOrder] = useState<string[] | null>(() => parseOrder(readItem(GERAL_ORDER_KEY)))
   useEffect(() => { if (geralOrder) writeJson(GERAL_ORDER_KEY, geralOrder) }, [geralOrder])
@@ -100,7 +101,7 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   const { completing, start: startCompletion, cancel: cancelCompletion } = useCompletion(id => patch(id, x => markDone(x, true)))
   const toggleDone = (id: string, done: boolean) => {
     if (!done || !open) { if (!cancelCompletion(id)) patch(id, x => markDone(x, done)); return }
-    startCompletion(id, listRef.current?.querySelector<HTMLElement>(`[data-id="${id}"]`))
+    startCompletion(id, listRef.current?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`))
   }
   const listRef = useRef<HTMLDivElement>(null)
   const dragStart = (e: RPE, id: string) => {
