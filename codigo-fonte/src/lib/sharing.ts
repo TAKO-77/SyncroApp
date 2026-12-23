@@ -85,18 +85,19 @@ export async function renameWorkspace(workspaceId: string, name: string) {
   await syncNow()
 }
 
-export interface Invite { code: string; expires: string }
+/** `code` is null for a code created before the server kept it. */
+export interface Invite { code: string | null; expires: string }
 export async function createInvite(workspaceId: string): Promise<Invite> {
   const [row] = await call<{ code: string; expires_at: string }[]>('create_invite', { p_workspace: workspaceId })
   return { code: row.code, expires: row.expires_at }
 }
 export const revokeInvite = (workspaceId: string) => call<void>('revoke_invite', { p_workspace: workspaceId })
 
-/** When the current code expires, or null without one. The code itself is only known when it is created. */
-export async function inviteExpiry(workspaceId: string): Promise<string | null> {
-  const { data, error } = await supabase.from('shared_invites').select('expires_at').eq('workspace_id', workspaceId).maybeSingle()
+/** The current code, or null without one. Only the owner can read it. */
+export async function currentInvite(workspaceId: string): Promise<Invite | null> {
+  const { data, error } = await supabase.from('shared_invites').select('code, expires_at').eq('workspace_id', workspaceId).maybeSingle()
   if (error) throw problem(navigator.onLine ? 'espacos.error.failed' : 'espacos.error.offline')
-  return data && new Date(data.expires_at).getTime() > Date.now() ? data.expires_at as string : null
+  return data && new Date(data.expires_at).getTime() > Date.now() ? { code: data.code, expires: data.expires_at } : null
 }
 
 export interface InvitePreview { workspace: string; owner: string; member: boolean }

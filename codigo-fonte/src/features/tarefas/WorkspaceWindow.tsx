@@ -6,11 +6,8 @@ import { useStore } from '../../store/useStore'
 import { iso } from '../../lib/dates'
 import { useT } from '../../lib/i18n/useT'
 import { MEMBERS_MAX, formatInvite, inviteLink } from '../../lib/invite'
-import { createInvite, inviteExpiry, leaveWorkspace, removeMember, renameWorkspace, revokeInvite, shareWorkspace, unshareWorkspace, type Invite } from '../../lib/sharing'
+import { createInvite, currentInvite, leaveWorkspace, removeMember, renameWorkspace, revokeInvite, shareWorkspace, unshareWorkspace, type Invite } from '../../lib/sharing'
 import type { TaskWorkspace } from '../../types'
-
-// The server keeps only a hash of the code, so this session's codes are remembered to show them again.
-const created = new Map<string, Invite>()
 
 /** Sharing of one workspace: members, invite code, name, leaving and stopping. */
 export function WorkspaceWindow({ workspaceId, onClose, onMoved }: { workspaceId: string; onClose: () => void; /** The workspace got a new id. */ onMoved: (id: string) => void }) {
@@ -18,6 +15,9 @@ export function WorkspaceWindow({ workspaceId, onClose, onMoved }: { workspaceId
   const me = useStore(s => s.userId), current = useStore(s => s.data.workspaces).find(w => w.id === workspaceId)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Raised to read the invite code again from the server.
+  const [inviteReads, setInviteReads] = useState(0)
+  const readInvite = () => setInviteReads(n => n + 1)
   // Sharing replaces the workspace, so the old one stays on screen until the new id arrives.
   const last = useRef(current)
   if (current) last.current = current
@@ -40,8 +40,8 @@ export function WorkspaceWindow({ workspaceId, onClose, onMoved }: { workspaceId
     <div className="share" aria-busy={busy}>
       {!workspace.shared ? <p className="mu">{t('espacos.share.explain')}</p> : <>
         {owner && <Rename key={workspace.name} workspace={workspace} busy={busy} run={run} />}
-        <Members workspace={workspace} me={me} owner={owner} busy={busy} run={run} />
-        {owner && <InviteCode workspace={workspace} busy={busy} run={run} />}
+        <Members workspace={workspace} me={me} owner={owner} busy={busy} run={run} onRemoved={readInvite} />
+        {owner && <InviteCode workspace={workspace} busy={busy} run={run} reads={inviteReads} onChanged={readInvite} />}
       </>}
       {error && <small className="field-error" role="alert">{error}</small>}
       <div className="acts">
@@ -66,11 +66,11 @@ function Rename({ workspace, busy, run }: PartProps) {
   </form>
 }
 
-function Members({ workspace, me, owner, busy, run }: PartProps & { me: string | null; owner: boolean }) {
+function Members({ workspace, me, owner, busy, run, onRemoved }: PartProps & { me: string | null; owner: boolean; onRemoved: () => void }) {
   const { t } = useT()
   const members = workspace.shared!.members
   const remove = async (id: string, name: string) => {
-    if (await confirmDialog({ title: t('espacos.remove.title', { name }), message: t('espacos.remove.message'), confirmLabel: t('espacos.remove'), danger: true })) void run(() => removeMember(workspace.id, id))
+    if (await confirmDialog({ title: t('espacos.remove.title', { name }), message: t('espacos.remove.message'), confirmLabel: t('espacos.remove'), danger: true })) void run(() => removeMember(workspace.id, id).finally(onRemoved))
   }
   return <section><h3>{t('espacos.members')} <span className="mu num">{members.length}/{MEMBERS_MAX}</span></h3>
     <ul className="share-members">{members.map(m => {
@@ -84,31 +84,36 @@ function Members({ workspace, me, owner, busy, run }: PartProps & { me: string |
   </section>
 }
 
-function InviteCode({ workspace, busy, run }: PartProps) {
+function InviteCode({ workspace, busy, run, reads, onChanged }: PartProps & { reads: number; onChanged: () => void }) {
   const { t, shortDate } = useT()
   const showToast = useToast(s => s.show)
-  const members = workspace.shared!.members.length
-  const [expires, setExpires] = useState<string | null>(created.get(workspace.id)?.expires ?? null)
+  const members = workspace.shared!.members.length, memberIds = workspace.shared!.members.map(m => m.id).join()
+  // Undefined until the server answers, so nobody replaces a code they haven't seen yet.
+  const [invite, setInvite] = useState<Invite | null>()
+  const [error, setError] = useState('')
   // Removing someone cancels the code, and another device may have replaced it.
   useEffect(() => {
     let active = true
-    inviteExpiry(workspace.id).then(at => { if (active) setExpires(at) }, () => undefined)
+    setInvite(undefined); setError('')
+    currentInvite(workspace.id).then(found => { if (active) setInvite(found) }, e => { if (active) setError(e instanceof Error ? e.message : t('espacos.error.failed')) })
     return () => { active = false }
-  }, [workspace.id, members])
-  const known = created.get(workspace.id)
-  const code = known && expires && new Date(known.expires).getTime() === new Date(expires).getTime() ? known.code : null
-  const create = () => run(async () => { const invite = await createInvite(workspace.id); created.set(workspace.id, invite); setExpires(invite.expires) })
+  }, [workspace.id, memberIds, reads])
+  const code = invite?.code
+  const create = () => run(async () => { await createInvite(workspace.id); onChanged() })
   const copy = async (text: string) => {
     try { await navigator.clipboard.writeText(text); showToast(t('espacos.copied')) } catch { showToast(t('espacos.copyFailed')) }
   }
   const full = members >= MEMBERS_MAX
+  if (invite === undefined) return <section><h3>{t('espacos.invite')}</h3>
+    {error ? <><small className="field-error" role="alert">{error}</small><div className="acts"><button type="button" className="btn" onClick={onChanged}>{t('auth.loadError.retry')}</button></div></> : <p className="mu" role="status">{t('espacos.wait')}</p>}
+  </section>
   return <section><h3>{t('espacos.invite')}</h3>
     {code && <><output className="share-code">{formatInvite(code)}</output>
       <div className="acts"><button type="button" className="btn pri" onClick={() => void copy(inviteLink(code))}>{t('espacos.copyLink')}</button><button type="button" className="btn" onClick={() => void copy(formatInvite(code))}>{t('espacos.copyCode')}</button></div></>}
-    <p className="mu">{full ? t('espacos.invite.full') : expires ? t(code ? 'espacos.invite.active' : 'espacos.invite.hidden', { date: shortDate(iso(new Date(expires))) }) : t('espacos.invite.none')}</p>
+    <p className="mu">{full ? t('espacos.invite.full') : invite ? t(code ? 'espacos.invite.active' : 'espacos.invite.hidden', { date: shortDate(iso(new Date(invite.expires))) }) : t('espacos.invite.none')}</p>
     <div className="acts">
-      {!full && !code && <button type="button" className="btn" disabled={busy} onClick={() => void create()}>{t(expires ? 'espacos.invite.another' : 'espacos.invite.create')}</button>}
-      {expires && <button type="button" className="btn ghost" disabled={busy} onClick={() => void run(async () => { await revokeInvite(workspace.id); created.delete(workspace.id); setExpires(null) })}>{t('espacos.invite.revoke')}</button>}
+      {!full && !code && <button type="button" className="btn" disabled={busy} onClick={() => void create()}>{t(invite ? 'espacos.invite.another' : 'espacos.invite.create')}</button>}
+      {invite && <button type="button" className="btn ghost" disabled={busy} onClick={() => void run(async () => { await revokeInvite(workspace.id); onChanged() })}>{t('espacos.invite.revoke')}</button>}
     </div>
   </section>
 }

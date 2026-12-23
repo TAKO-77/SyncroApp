@@ -52,7 +52,12 @@ begin
   assert c ~ '^[2-9A-HJ-NP-Z]{10}$', 'code format: ' || c;
   perform set_config('test.ws', ws::text, true), set_config('test.code', c, true);
   begin perform code_hash from public.shared_invites; raise exception 'FAIL: hash is readable'; exception when insufficient_privilege then null; end;
-  assert (select count(expires_at) from public.shared_invites) = 1, 'owner sees the expiry';
+  assert (select code from public.shared_invites where workspace_id = ws) = c, 'owner sees the code';
+  assert (select expires_at from public.shared_invites where workspace_id = ws) = now() + interval '7 days', 'valid for 7 days';
+  select code into c from public.create_invite(ws);
+  assert c <> current_setting('test.code') and (select code from public.shared_invites where workspace_id = ws) = c, 'a new code replaces the old one';
+  assert not exists (select 1 from public.preview_invite(current_setting('test.code'))), 'replaced code still works';
+  perform set_config('test.code', c, true);
   begin perform public.leave_workspace(ws); raise exception 'FAIL: owner left'; exception when raise_exception then assert sqlerrm = 'owner_cannot_leave', sqlerrm; end;
   begin perform public.discard_shared_workspace(ws); raise exception 'FAIL: discarded an active workspace'; exception when raise_exception then assert sqlerrm = 'workspace_active', sqlerrm; end;
 end $$;
@@ -65,7 +70,7 @@ begin
   assert not exists (select 1 from public.shared_workspaces), 'stranger sees workspaces';
   assert not exists (select 1 from public.shared_tasks), 'stranger sees tasks';
   assert not exists (select 1 from public.shared_notes), 'stranger sees notes';
-  assert not exists (select workspace_id from public.shared_invites), 'stranger sees invites';
+  assert not exists (select code from public.shared_invites), 'stranger sees invites';
   assert not exists (select 1 from public.list_shared_members()), 'stranger sees members';
   assert not exists (select 1 from public.tasks), 'stranger sees private tasks';
   update public.shared_tasks set title = 'x' where workspace_id = ws; get diagnostics n = row_count;
@@ -94,7 +99,7 @@ begin
   assert (select string_agg(name, ',') from public.list_shared_members()) = 'Owner,Member', 'member names';
   assert not exists (select 1 from public.profiles where user_id <> auth.uid()), 'member reads another profile';
   assert not exists (select 1 from public.tasks), 'member sees private tasks of the owner';
-  assert not exists (select workspace_id from public.shared_invites), 'member sees the invite';
+  assert not exists (select code from public.shared_invites), 'member sees the invite';
 
   select updated_at into stamp from public.shared_tasks where id = 't1';
   update public.shared_tasks set title = 'Compras da semana' where workspace_id = ws and id = 't1'; get diagnostics n = row_count;
