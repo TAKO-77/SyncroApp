@@ -258,7 +258,7 @@ textarea{width:100%;resize:vertical}
 .note-card{position:relative;display:grid;gap:8px;min-width:0;padding:12px 14px;border:1px solid var(--l1);border-radius:14px;background:var(--s2)}
 .note-card:hover{border-color:var(--l2)}.note-card.editing{border-color:var(--ac-fill)}
 .note-card .task-notes-content{min-height:40px;padding-right:52px}
-.note-card .note-toolbar{flex-wrap:wrap}.note-card textarea{min-height:140px;line-height:1.55;border-radius:0 0 12px 12px}.note-card .acts{justify-content:flex-end}
+.note-card .note-toolbar{flex-wrap:wrap}.note-card textarea{height:260px;min-height:140px;line-height:1.55;border-radius:0 0 12px 12px}.note-card .acts{justify-content:flex-end}
 .note-card-tools{position:absolute;top:8px;right:8px;display:flex;gap:2px;opacity:0;transition:opacity .15s}
 .note-card:hover .note-card-tools,.note-card:focus-within .note-card-tools{opacity:1}
 .note-icon{display:grid;place-items:center;width:26px;height:26px;border:0;border-radius:8px;background:var(--s1);color:var(--mu);font-size:13px;cursor:pointer}
@@ -603,6 +603,7 @@ main>.page{animation:page-in .35s cubic-bezier(.2,.75,.25,1) backwards}
   .calendar-page .upcoming-compact .upcoming-list{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.calendar-page .upcoming-compact .upcoming-item{flex:none;max-width:none}
 }
 @media(max-width:480px){.language-choice{width:100%}.language-choice button{flex:1;padding-inline:4px}}
+@media(max-width:760px){.note-card textarea{height:auto}}
 @media(max-width:640px){.note-grid{grid-template-columns:1fr}.note-card-tools{opacity:1}}
 @media(max-width:480px){.date-pill{display:none}.kpis{grid-template-columns:minmax(0,1fr)}.fgrid{grid-template-columns:1fr}.hl-row .tag{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}

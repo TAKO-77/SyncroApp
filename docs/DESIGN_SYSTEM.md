@@ -128,7 +128,7 @@ One family: **Manrope** (400, 500, 600, 700), loaded from Google Fonts in `codig
 - **Subtasks in the editor (`SubtaskList`, `.subtask`):** in the main task's editor, under the name. Round `.rc` checkbox, title input with a transparent background and border until hover or focus (struck through and `--mu` when done), and a 32px `.x` button; the "Nova subtarefa" input and a `.btn` sit below. Errors use `.field-error` (`--error`, 12px).
 - **Auto-growing field (`AutoGrowTextarea`, `.auto-grow`):** as tall as its text, explicit and wrapped lines, up to 10 lines, then it scrolls inside. Used for the notes in the task editor. Past 9,000 characters a muted counter appears; over 10,000 a `.field-error` explains how much to remove and saving is blocked, without cutting the text.
 - **Event block (`.ev`):** 10px radius, 3px left border in the category colour, 16% tint over the panel. On phones in the dark theme the fill is a pastel (45% of the colour mixed into `--tx`) with `--bg` text. The phone week view fits the screen (`.tt.fit`): seven columns with no sideways scroll, always 08:00–20:00, and blocks showing only the wrapped title at 10px. Events entirely outside those hours appear as a `+N` pill (`.hd-more`) under the day, which opens that day.
-- **Note cards (`.note-card`):** masonry grid, `--s2`, 14px radius, amber border while editing.
+- **Note cards (`.note-card`):** masonry grid, `--s2`, 14px radius, amber border while editing. The editor opens 260px tall on desktop (six lines on phones) and can be resized.
 - **Empty state (`.tem`):** dashed `--l2`, 20px radius, centred muted text.
 - **Hidden money (`.blurred`, `.fwrap.blur`):** finance values are blurred until the user chooses "Mostrar valores".
 
