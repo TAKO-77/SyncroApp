@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react'
+import { UsersRound } from 'lucide-react'
 import { useStore } from '../../store/useStore'
 import { useT } from '../../lib/i18n/useT'
 import { Dashboard } from './Dashboard'
 import { NotifyChoice } from './NotifyChoice'
 import { Avatar } from './Avatar'
+import { AccountList } from './AccountList'
+import { Modal } from '../../components/common'
 import { IMAGE_ACCEPT, drawImage, isAcceptedImage } from '../../lib/images'
 
 const PHOTO_SIDE = 256
@@ -14,6 +17,10 @@ export function Perfil() {
   const [name, setName] = useState(data.name ?? '')
   const [msg, setMsg] = useState('')
   const file = useRef<HTMLInputElement>(null)
+  const [switching, setSwitching] = useState(false)
+  const switchButton = useRef<HTMLButtonElement>(null)
+  const [leaving, setLeaving] = useState(false)
+  const closeSwitch = () => { if (leaving) return; setSwitching(false); switchButton.current?.focus() }
 
   const [uploading, setUploading] = useState(false)
   const uploadPhoto = async (photo?: File) => {
@@ -35,7 +42,11 @@ export function Perfil() {
 
   return (
     <section className="page narrow">
-      <h2>{t('perfil.title')}</h2>
+      <div className="profile-head"><h2>{t('perfil.title')}</h2><button ref={switchButton} type="button" className="btn" aria-haspopup="dialog" onClick={() => setSwitching(true)}><UsersRound size={16} strokeWidth={1.5} aria-hidden="true" />{t('perfil.switchAccount')}</button></div>
+      {switching && <Modal title={t('perfil.switchAccount')} onClose={closeSwitch}>
+        <AccountList onBusy={setLeaving} />
+        <div className="acts"><span className="sp" /><button type="button" className="btn" autoFocus disabled={leaving} onClick={closeSwitch}>{t('common.cancel')}</button></div>
+      </Modal>}
       <div className="profile-photo-row">
         <Avatar className="profile-photo" alt={t('perfil.photoAlt')} />
         <div className="profile-photo-controls">

@@ -11,8 +11,8 @@ import { Avatar } from './Avatar'
 
 type Person = { name?: string; photo?: string }
 
-/** The accounts signed in on this device: opens another one or adds one more. */
-export function AccountList() {
+/** The accounts signed in on this device: opens another one or adds one more. A dialog around it must stay open while `onBusy` says so. */
+export function AccountList({ onBusy }: { onBusy?: (busy: boolean) => void }) {
   const { t } = useT()
   const { user } = useAuth()
   const { name, photo } = useStore(s => s.data)
@@ -33,8 +33,8 @@ export function AccountList() {
   }, [])
   // Both reload the page, so getting an answer means it was not possible.
   const go = async (work: () => Promise<boolean>) => {
-    setBusy(true); setError('')
-    if (!await work()) { setError(t('settings.accounts.notSaved')); setBusy(false) }
+    setBusy(true); onBusy?.(true); setError('')
+    if (!await work()) { setError(t('settings.accounts.notSaved')); setBusy(false); onBusy?.(false) }
   }
   const full = others.length + 1 >= MAX_ACCOUNTS
   return <div className="accounts">

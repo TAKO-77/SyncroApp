@@ -393,6 +393,7 @@ textarea{width:100%;resize:vertical}
 .profile-placeholder{display:grid;place-items:center;background:var(--s2);color:var(--ac);font-size:36px}
 .profile-photo-controls{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 .photo-help{font-size:11px;line-height:1.4}
+.profile-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}.profile-head h2{margin:0}
 /* The accounts signed in on this device */
 .accounts{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;justify-items:start;margin-bottom:14px}.accounts p{margin:0}
 .accounts ul{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;width:100%;max-width:480px;margin:0;padding:0;list-style:none}
@@ -402,7 +403,7 @@ button.account-row{cursor:pointer;transition:border-color .15s,background-color 
 .account-photo{display:grid;place-items:center;flex:none;width:36px;height:36px;overflow:hidden;border:1px solid var(--l2);border-radius:50%;background:var(--s2);color:var(--ac);font-weight:600}.account-photo img{width:100%;height:100%;object-fit:cover}
 .account-text{display:grid;flex:1;min-width:0}.account-text>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.account-text small{color:var(--mu);font-size:12px}
 .account-state{flex:none;color:var(--mu);font-size:12px}.account-row[aria-current] .account-state{color:var(--ac);font-weight:600}
-.account-other{max-width:100%}.account-other span{overflow:hidden;text-overflow:ellipsis}.account-email{overflow-wrap:anywhere}
+.account-other{max-width:100%}.account-other span{overflow:hidden;text-overflow:ellipsis}.account-email{overflow-wrap:anywhere}.account-email .link-btn{color:var(--ac)}
 
 /* Sign-in and desktop-only screens */
 .auth{min-height:100vh;display:grid;place-items:center;padding:24px 16px}

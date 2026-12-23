@@ -13,13 +13,16 @@ export const useInvite = create<{ code: string | null }>(() => ({ code: null }))
 export const openInvite = (code = '') => useInvite.setState({ code })
 export const closeInvite = () => { removeItem(KEY); useInvite.setState({ code: null }) }
 
+/** Keeps the code on the device, so the window opens again after the page reloads into another account. */
+export const keepInvite = (code: string) => { writeJson(KEY, { code, at: Date.now() }) }
+
 function readLink() {
   if (!/convite=/i.test(location.hash)) return
   const code = parseInvite(location.hash)
   // The code must not stay in the address or in the history.
   try { history.replaceState(null, '', location.pathname + location.search) } catch { /* ignore */ }
   if (!code) return
-  writeJson(KEY, { code, at: Date.now() })
+  keepInvite(code)
   openInvite(code)
 }
 
