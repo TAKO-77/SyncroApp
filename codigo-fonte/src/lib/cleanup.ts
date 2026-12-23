@@ -1,5 +1,6 @@
 import type { AppData, Task } from '../types'
 import { addDays, addMonths } from './dates.ts'
+import { isBirthday } from './specialDays.ts'
 import { mainTaskFinder } from './subtasks.ts'
 import { sharedIds } from './sync/shared.ts'
 
@@ -8,6 +9,7 @@ const EVENT_MONTHS = 2
 
 /**
  * Deletes tasks and reminders completed TASK_DAYS or more days ago and one-off events more than EVENT_MONTHS in the past.
+ * Special days leave as long after their last day, except birthdays and those that repeat every year.
  * Completed tasks without a date (from before dates were recorded) start counting today.
  * Subtasks leave with their main task, which waits while it has a pending subtask.
  * Shared workspaces are left alone unless `shared` is set: only fresh data shows that nobody reopened a task.
@@ -25,6 +27,9 @@ export function purgeExpired(d: AppData, today: string, shared = false): boolean
   const ev = d.ev.filter(e => e.rep !== 'none' || e.date >= eventCutoff)
   if (tasks.length !== d.tasks.length) { d.tasks = tasks; changed = true }
   if (ev.length !== d.ev.length) { d.ev = ev; changed = true }
+  const birthdays = new Set(['aniv', ...d.dayCats.filter(isBirthday).map(c => c.id)])
+  const days = d.days.filter(x => x.y || birthdays.has(x.ty) || (x.e > x.s ? x.e : x.s) >= eventCutoff)
+  if (days.length !== d.days.length) { d.days = days; changed = true }
   const reminders = d.reminders.filter(r => !r.doneAt || r.doneAt > taskCutoff)
   if (reminders.length !== d.reminders.length) { d.reminders = reminders; changed = true }
   return changed

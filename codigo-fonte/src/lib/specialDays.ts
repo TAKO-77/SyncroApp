@@ -6,6 +6,9 @@ import { addDays, dayIndex, hm, mins } from './dates.ts'
 /** Whole days from `today` until `date` (both `YYYY-MM-DD`). */
 export const daysLeft = (date: string, today: string) => dayIndex(date) - dayIndex(today)
 
+/** The birthday category: the built-in one, or one the user named so. */
+export const isBirthday = (c: { id: string; name: string }) => c.id === 'aniv' || /^(anivers[aá]rio|birthday|geburtstag|anniversaire)s?$/i.test(c.name.trim())
+
 const byTime = (a: SpecialDay, b: SpecialDay) => (a.h || '99').localeCompare(b.h || '99')
 
 /** The special days that fall on `day`, earliest time first. */

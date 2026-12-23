@@ -6,7 +6,7 @@ import { Modal, uid, useArrowKeys } from '../../components/common'
 import { CategoryManager } from '../../components/CategoryManager'
 import { DayIcon } from '../../components/DayIcon'
 import type { SpecialDay } from '../../types'
-import { daysLeft, defaultEndTime, endTimeInvalid, isMultiDay, specialDayTime, specialDaysOn, upcomingSpecialDays, weekBars } from '../../lib/specialDays'
+import { daysLeft, defaultEndTime, endTimeInvalid, isBirthday, isMultiDay, specialDayTime, specialDaysOn, upcomingSpecialDays, weekBars } from '../../lib/specialDays'
 import { DatePicker } from '../../components/DatePicker'
 import { TimePicker } from '../../components/TimePicker'
 import { useT } from '../../lib/i18n/useT'
@@ -29,9 +29,7 @@ export function Calendario({ onOpenDay }: { onOpenDay: (ds: string) => void }) {
   const upcoming = upcomingSpecialDays(data.days, today)
   const shift = (k: number) => setM(addMonths(m, k))
   useArrowKeys(shift)
-  // Birthdays come back every year, so picking that category turns on the yearly repeat.
-  const isBirthday = (c: { id: string, name: string }) => c.id === 'aniv' || /^(anivers[aá]rio|birthday|geburtstag|anniversaire)s?$/i.test(c.name.trim())
-  // Picking a birthday ticks the yearly repeat; leaving one unticks it; between other categories the user's choice stays.
+  // Birthdays come back every year: picking that category ticks the yearly repeat; leaving one unticks it; between other categories the user's choice stays.
   const pickYearly = (form: F, next: { id: string, name: string }) => {
     if (isBirthday(next)) return true
     const prev = data.dayCats.find(c => c.id === form.ty)

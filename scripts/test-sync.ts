@@ -235,6 +235,17 @@ test('one-off events older than two months are removed, recurring ones stay', ()
   assert.deepEqual(d.ev.map(e => e.id), ['e1', 'e2', 'edge', 'soon'])
 })
 
+test('special days older than two months are removed, birthdays and yearly ones stay', () => {
+  const d = base()
+  const day = (id: string, s: string, over: object = {}) => ({ id, n: id, ty: 'novo', s, e: '', h: '', he: '', o: '', y: false, ...over })
+  d.dayCats.push({ id: 'k1', name: 'Birthdays', color: '#cf7f7f' })
+  d.days = [day('old', '2026-08-28'), day('edge', '2026-08-29'), day('future', '2026-11-20'), day('yearly', '2020-01-02', { y: true }),
+    day('birthday', '2020-01-02', { ty: 'aniv' }), day('named', '2020-01-02', { ty: 'k1' }),
+    day('ended', '2026-08-01', { e: '2026-08-28' }), day('long', '2026-08-01', { e: '2026-08-29' }), day('gone', '2026-08-01', { ty: 'deleted' })]
+  assert.equal(purgeExpired(d, '2026-10-29'), true)
+  assert.deepEqual(d.days.map(x => x.id), ['edge', 'future', 'yearly', 'birthday', 'named', 'long'])
+})
+
 test('nothing to remove reports no change', () => {
   const d = base()
   assert.equal(purgeExpired(d, '2026-10-22'), false)
