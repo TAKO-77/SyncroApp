@@ -1,5 +1,5 @@
 #define AppName "Syncro"
-#define AppVersion "2.11.4"
+#define AppVersion "2.12.0"
 #define AppExe "Syncro.exe"
 
 #if !FileExists(AddBackslash(SourcePath) + "..\..\dist\windows\Syncro.exe")

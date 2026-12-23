@@ -48,7 +48,7 @@ Daily and weekly planning, with coloured categories, recurring events and events
 
 ### Tasks
 
-Priorities, estimated effort, due date and time, subtasks, and workspaces with their own notes. Each workspace can have its own sort order.
+Priorities, estimated effort, due date and time, subtasks, and workspaces with their own notes. Each workspace can have its own sort order. A workspace can also be shared with up to 8 people through a code or link: everyone sees changes live, and each task can notify everyone or only the people you choose.
 
 <p align="center"><img src="docs/images/tasks-dark.png" alt="Task list with priorities, effort and due dates" width="900"></p>
 
