@@ -5,8 +5,8 @@ import { cacheKey } from './useStore'
 import { disablePush } from '../lib/push'
 import { clearLocalCopy, pendingOps, rejectedOps, settle, stopSync } from '../lib/sync/engine'
 import { readItem, readJson, removeItem, writeJson } from '../lib/storage'
-import { recoveringKey, sessionKey, sessionUser } from '../lib/accounts'
-import { ACCOUNTS_KEY, forgetOpenAccount, openSlot, readAccounts, recordAccount } from '../lib/deviceAccounts'
+import { parseAccounts, recoveringKey, sessionKey, sessionUser } from '../lib/accounts'
+import { ACCOUNTS_KEY, forgetOpenAccount, openAccount, openSlot, readAccounts, recordAccount, setOpen, startAdding, stopAdding } from '../lib/deviceAccounts'
 
 interface AuthUser { id: string; email: string }
 interface AuthState {
@@ -90,12 +90,14 @@ export function initAuth() {
   })
   addEventListener('storage', e => {
     const { user, leaving, recovering } = useAuth.getState()
+    // Another tab took this slot during a password reset: the code's session is gone, so the reset can't go on.
+    if (recovering && !leaving && e.key === RECOVERING_KEY && e.newValue === null) reload()
     if (leaving || recovering) return
     // Signed out in another tab.
     if (e.key === SESSION_KEY && e.newValue === null && user) useAuth.setState({ user: null, offline: false })
     if (e.key !== ACCOUNTS_KEY) return
-    const accounts = readAccounts()
-    if (accounts.length && !accounts.some(a => a.slot === openSlot)) reload()
+    // This account was signed out, or signed in again on another slot.
+    if (parseAccounts(e.oldValue).some(a => a.slot === openSlot) && !openAccount()) reload()
   })
   void open(interrupted)
 }
@@ -122,12 +124,15 @@ const SIGN_OUT_WAIT_MS = 10000
 
 /** Signs the open account out of this device and reloads into the most recent of the others, or the sign-in screen. */
 export async function signOut() {
-  const id = useAuth.getState().user?.id
+  const { user } = useAuth.getState()
+  // Without a session it is an account that has to sign in again, being taken off the device.
+  const id = user?.id ?? openAccount()?.id
   // Still signed in here, so queued changes can be sent first.
   await settle(SIGN_OUT_WAIT_MS)
   // While the session still allows it: this device must stop receiving this account's reminders.
-  const others = readAccounts().some(a => a.slot !== openSlot)
-  await atMost(SIGN_OUT_WAIT_MS, disablePush(others).catch(() => undefined))
+  // With no session the server refuses, so the device is only kept for an account that can open and take it over.
+  const others = readAccounts().filter(a => a.slot !== openSlot), ready = others.some(a => readItem(sessionKey(a.slot)) !== null)
+  if (user || !ready) await atMost(SIGN_OUT_WAIT_MS, disablePush(ready).catch(() => undefined))
   useAuth.setState({ leaving: true })
   await endSession(END_SESSION_WAIT_MS)
   if (id) {
@@ -137,5 +142,41 @@ export async function signOut() {
     if (!keep) clearLocalCopy(id)
   }
   forgetOpenAccount()
+  location.reload()
+}
+
+const SWITCH_WAIT_MS = 3000
+
+/** Closes the open account, keeping it signed in. Returns false when changes still to upload can't be kept on this device. */
+async function close(): Promise<boolean> {
+  if (useAuth.getState().leaving) return true
+  if (!await settle(SWITCH_WAIT_MS)) return false
+  useAuth.setState({ leaving: true })
+  return true
+}
+
+/** Opens another account of this device by reloading the page. */
+export async function switchAccount(slot: number): Promise<boolean> {
+  if (!await close()) return false
+  setOpen(slot)
+  location.reload()
+  return true
+}
+
+/** Reloads into the sign-in screen for one more account; the open one stays signed in. */
+export async function addAccount(): Promise<boolean> {
+  if (!await close()) return false
+  startAdding()
+  location.reload()
+  return true
+}
+
+/** Leaves that screen and goes back to the account that was open. */
+export async function cancelAdding() {
+  useAuth.setState({ leaving: true })
+  // A password reset may have opened a session already.
+  if (readItem(SESSION_KEY)) await endSession(END_SESSION_WAIT_MS)
+  removeItem(RECOVERING_KEY)
+  stopAdding()
   location.reload()
 }

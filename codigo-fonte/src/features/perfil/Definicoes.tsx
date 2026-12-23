@@ -5,6 +5,7 @@ import { reducedMotion } from '../../lib/media'
 import { parseAppData } from '../../lib/schema'
 import { desktop } from '../../lib/desktop'
 import { PushSetting } from './PushSetting'
+import { AccountList } from './AccountList'
 import { syncNow, useSync, type SyncStatus } from '../../lib/sync/engine'
 import { signOut, useAuth } from '../../store/useAuth'
 import { confirmDialog } from '../../store/confirm'
@@ -18,7 +19,7 @@ const SYNC_LABEL: Record<SyncStatus, MessageKey> = { idle: 'sync.idle', syncing:
 export function Definicoes() {
   const { t, tn, locale } = useT()
   const { data, update, replace, sidebarAutoOpen, setSidebarAutoOpen, focusTimer, setFocusTimer, notifications, setNotifications, theme, setTheme } = useStore()
-  const { user, offline } = useAuth()
+  const { offline } = useAuth()
   const sync = useSync()
   const [msg, setMsg] = useState('')
   /** Changes the theme with a circle that grows from the switch over the old screen (View Transitions). */
@@ -84,7 +85,7 @@ export function Definicoes() {
   return <section className="page narrow settings-page">
     <h2>{t('settings.title')}</h2>
     <h2 className="sub">{t('settings.account')}</h2>
-    <p>{user?.email}</p>
+    <AccountList />
     <p className="mu" role="status" aria-live="polite">{offline ? t('settings.offlineSession') : t(SYNC_LABEL[sync.status])}{sync.pending ? ` · ${t('settings.pending', { n: sync.pending })}` : ''}{sync.lastSync && sync.status === 'synced' ? ` · ${new Date(sync.lastSync).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}` : ''}</p>
     {sync.rejected > 0 && <p className="mu">{tn('settings.rejected', sync.rejected)}</p>}
     <div className="row">

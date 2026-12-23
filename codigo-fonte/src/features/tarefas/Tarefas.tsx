@@ -23,11 +23,8 @@ import { dueForTime } from '../../lib/taskDue'
 import { hm, minuteOfDay, todayIso } from '../../lib/dates'
 import { readItem, writeJson } from '../../lib/storage'
 import { Glider } from '../../components/Glider'
-import { movedOrder, orderByIds, parseOrder, parseSort, parseSortMap, reorderTasks, sortTasks, withSort, withoutSort, type SortBy, type SortMap } from '../../lib/taskSort'
+import { movedOrder, orderByIds, parseOrder, parseSort, parseSortMap, reorderTasks, sortKeys, sortTasks, withSort, withoutSort, type SortBy, type SortMap } from '../../lib/taskSort'
 
-const SORT_KEY = 'syncro-task-sort'
-const WORKSPACE_SORT_KEY = 'syncro-task-sort-by-workspace'
-const GERAL_ORDER_KEY = 'syncro-task-order-geral'
 const BURST = Array.from({ length: 10 }, (_, i) => i * 36)
 
 export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; setWorkspaceId: (id: string) => void }) {
@@ -89,12 +86,13 @@ export function Tarefas({ workspaceId, setWorkspaceId }: { workspaceId: string; 
   // The workspace whose sharing window is open.
   const [managing, setManaging] = useState<string | null>(null)
   const [newWorkspaceName, setNewWorkspaceName] = useState('')
-  const [sorts, setSorts] = useState<SortMap>(() => parseSortMap(readItem(WORKSPACE_SORT_KEY)))
-  const [oldSort] = useState<SortBy>(() => parseSort(readItem(SORT_KEY)))
-  useEffect(() => void writeJson(WORKSPACE_SORT_KEY, sorts), [sorts])
+  const [saved] = useState(() => sortKeys(userId ?? ''))
+  const [sorts, setSorts] = useState<SortMap>(() => parseSortMap(readItem(saved.byWorkspace)))
+  const [oldSort] = useState<SortBy>(() => parseSort(readItem(saved.single)))
+  useEffect(() => void writeJson(saved.byWorkspace, sorts), [sorts])
   // Geral shows every workspace, so its custom order is kept apart from the order of data.tasks.
-  const [geralOrder, setGeralOrder] = useState<string[] | null>(() => parseOrder(readItem(GERAL_ORDER_KEY)))
-  useEffect(() => { if (geralOrder) writeJson(GERAL_ORDER_KEY, geralOrder) }, [geralOrder])
+  const [geralOrder, setGeralOrder] = useState<string[] | null>(() => parseOrder(readItem(saved.geralOrder)))
+  useEffect(() => { if (geralOrder) writeJson(saved.geralOrder, geralOrder) }, [geralOrder])
   // The note as it was when its editor opened, to notice a change made elsewhere meanwhile.
   const [editingNote, setEditingNote] = useState<WorkspaceNote | null>(null)
   // Tasks being ticked off play the completion animation before they leave the pending list.

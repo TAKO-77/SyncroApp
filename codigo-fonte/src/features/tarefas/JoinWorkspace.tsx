@@ -2,11 +2,15 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Modal } from '../../components/common'
 import { useT } from '../../lib/i18n/useT'
 import { formatInvite, parseInvite } from '../../lib/invite'
+import { readAccounts } from '../../lib/deviceAccounts'
+import { useAuth } from '../../store/useAuth'
 import { joinWorkspace, previewInvite, type InvitePreview } from '../../lib/sharing'
 
 /** Joins a shared workspace with a code. Shows which workspace it is and whose before joining. */
 export function JoinWorkspace({ code, onClose, onJoined }: { code: string; onClose: () => void; onJoined: (workspaceId: string) => void }) {
   const { t } = useT()
+  const email = useAuth(s => s.user?.email)
+  const [several] = useState(() => readAccounts().length > 1)
   const [text, setText] = useState(code && formatInvite(code))
   const [found, setFound] = useState<(InvitePreview & { code: string }) | null>(null)
   const [busy, setBusy] = useState(false)
@@ -33,6 +37,7 @@ export function JoinWorkspace({ code, onClose, onJoined }: { code: string; onClo
       {found ? <>
         <div className="share-found"><b>{found.workspace}</b><span className="mu">{t('espacos.join.owner', { name: found.owner || t('espacos.noName') })}</span></div>
         <p className="mu">{t(found.member ? 'espacos.join.already' : 'espacos.join.explain')}</p>
+        {several && email && <p className="mu account-email">{t('espacos.join.as', { email })}</p>}
       </> : <label>{t('espacos.join.code')}<input value={text} autoFocus required autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="ABCDE-FGHJK" aria-invalid={!!error} aria-describedby={error ? 'join-error' : undefined} onChange={e => { setText(e.target.value); setError('') }} /></label>}
       {error && <small id="join-error" className="field-error" role="alert">{error}</small>}
       <div className="acts">

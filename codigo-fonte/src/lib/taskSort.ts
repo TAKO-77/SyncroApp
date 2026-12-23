@@ -5,6 +5,15 @@ import { effortRank, priorityRank } from './tasks.ts'
 export type SortBy = 'priority' | 'effort' | 'due' | 'custom'
 export type SortMap = Record<string, SortBy>
 
+const OLD_KEYS = { single: 'syncro-task-sort', byWorkspace: 'syncro-task-sort-by-workspace', geralOrder: 'syncro-task-order-geral' }
+/** Where this device keeps an account's choices: every account has a Geral workspace, so they can't share them. */
+export const sortKeys = (userId: string) => ({ single: `${OLD_KEYS.single}:${userId}`, byWorkspace: `${OLD_KEYS.byWorkspace}:${userId}`, geralOrder: `${OLD_KEYS.geralOrder}:${userId}` })
+/** The keys from when a device had a single account, with the ones that replace them. */
+export const sortKeyMoves = (userId: string): [from: string, to: string][] => {
+  const keys = sortKeys(userId)
+  return (Object.keys(OLD_KEYS) as (keyof typeof OLD_KEYS)[]).map(k => [OLD_KEYS[k], keys[k]])
+}
+
 const isSort = (v: unknown): v is SortBy => v === 'priority' || v === 'effort' || v === 'due' || v === 'custom'
 
 /** The single sort saved before each workspace had its own; used until a workspace gets a choice. */

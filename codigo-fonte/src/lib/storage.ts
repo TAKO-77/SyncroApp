@@ -14,6 +14,12 @@ export function removeItem(key: string) {
   try { localStorage.removeItem(key) } catch { /* nothing saved */ }
 }
 
+/** Renames a key; what is already under the new name stays. */
+export function moveItem(from: string, to: string) {
+  const value = readItem(from)
+  if (value !== null && (readItem(to) !== null || writeItem(to, value))) removeItem(from)
+}
+
 /** The same, but only for this tab; it survives a reload. */
 export function readTabItem(key: string): string | null {
   try { return sessionStorage.getItem(key) } catch { return null }

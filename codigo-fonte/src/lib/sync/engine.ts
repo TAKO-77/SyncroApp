@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { supabase } from '../supabase'
-import { readItem, readJson as read, remindersCheckedKey, removeItem, writeItem, writeJson as write } from '../storage'
+import { sortKeyMoves } from '../taskSort'
+import { moveItem, readItem, readJson as read, remindersCheckedKey, removeItem, writeItem, writeJson as write } from '../storage'
 import { emptyData, parseAppData } from '../schema'
 import { deviceLanguage } from '../i18n/useT'
 import { LEGACY_KEY, cacheKey, isCached, readData, setCommitListener, useStore } from '../../store/useStore'
@@ -526,6 +527,8 @@ function begin(id: string) {
   generation++
   userId = id
   removeItem(oldSharedKey(id))
+  // The first account to open after the update is the one these choices were made in.
+  for (const [from, to] of sortKeyMoves(id)) moveItem(from, to)
   setCommitListener((prev, next) => enqueue(diffRows(toRows(prev), toRows(next))))
   outbox = read<Record<string, QueuedOp>>(keys(id).outbox, {})
   seq = Math.max(0, ...Object.values(outbox).map(op => op.seq))

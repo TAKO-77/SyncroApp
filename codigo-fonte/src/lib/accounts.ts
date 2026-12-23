@@ -55,6 +55,17 @@ export function slotToOpen(accounts: DeviceAccount[], tab: string | null, device
   return latestAccount(accounts)?.slot ?? 1
 }
 
+/** The slot for one more account, or null when the device has them all. */
+export function freeSlot(accounts: DeviceAccount[]): number | null {
+  for (let slot = 1; slot <= MAX_ACCOUNTS; slot++) if (!accounts.some(a => a.slot === slot)) return slot
+  return null
+}
+/** The slot an account is being added to in this tab, unless it was taken meanwhile. */
+export function slotBeingAdded(accounts: DeviceAccount[], saved: string | null): number | null {
+  const slot = Number(saved)
+  return isSlot(slot) && !accounts.some(a => a.slot === slot) ? slot : null
+}
+
 /** The user inside a session saved by the Supabase client, which is there even when it cannot be refreshed. */
 export function sessionUser(raw: string | null): { id: string; email: string } | null {
   try {

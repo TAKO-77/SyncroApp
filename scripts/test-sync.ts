@@ -22,11 +22,11 @@ import { parseAppData } from '../codigo-fonte/src/lib/schema.ts'
 import { applyReminderEdit, concludeReminder, leadLabel, reminderAlertsBetween, lastOccurrence, leadAvailable, occurrenceAfter, reminderError, reminderStatus, reopenReminder } from '../codigo-fonte/src/lib/reminderItems.ts'
 import type { ReminderItem } from '../codigo-fonte/src/types.ts'
 import { sleepIv, sleepSchedule, sleepTargetDays, sleepWeek } from '../codigo-fonte/src/lib/sleep.ts'
-import { movedOrder, orderByIds, parseOrder, parseSort, parseSortMap, withSort, withoutSort } from '../codigo-fonte/src/lib/taskSort.ts'
+import { movedOrder, orderByIds, parseOrder, parseSort, parseSortMap, sortKeyMoves, sortKeys, withSort, withoutSort } from '../codigo-fonte/src/lib/taskSort.ts'
 import { readFileSync } from 'node:fs'
 import { LANGUAGES, languageFromLocales } from '../codigo-fonte/src/lib/i18n/languages.ts'
 import { AREAS, MESSAGES, translator } from '../codigo-fonte/src/lib/i18n/translate.ts'
-import { MAX_ACCOUNTS, latestAccount, parseAccounts, recoveringKey, sessionKey, sessionUser, slotToOpen, withAccount, withoutSlot } from '../codigo-fonte/src/lib/accounts.ts'
+import { MAX_ACCOUNTS, freeSlot, latestAccount, slotBeingAdded, parseAccounts, recoveringKey, sessionKey, sessionUser, slotToOpen, withAccount, withoutSlot } from '../codigo-fonte/src/lib/accounts.ts'
 import type { ReminderKind } from '../codigo-fonte/src/lib/reminders.ts'
 
 // Checks the mapping between the local document and the Supabase rows used by the sync engine.
@@ -1472,6 +1472,18 @@ test('each account on the device keeps its own session', () => {
   assert.deepEqual([slotToOpen([a, b, c], '4', '1'), slotToOpen([a, b, c], '3', '1'), slotToOpen([a, b, c], null, null), slotToOpen([], '2', '3')], [4, 1, 2, 1])
   assert.deepEqual(sessionUser(JSON.stringify({ access_token: 'x', user: { id: 'a', email: 'a@x.pt' } })), { id: 'a', email: 'a@x.pt' })
   for (const raw of [null, '{', '{}', '{"user":{}}', '{"user":{"id":1}}']) assert.equal(sessionUser(raw), null)
+})
+
+test('one more account goes to a free slot, up to the limit', () => {
+  const at = (...slots: number[]) => slots.map(slot => ({ slot, id: 'u' + slot, email: '', used: slot }))
+  assert.deepEqual([freeSlot([]), freeSlot(at(1)), freeSlot(at(2, 3)), freeSlot(at(1, 2, 4)), freeSlot(at(1, 2, 3, 4))], [1, 2, 1, 3, null])
+  assert.deepEqual([slotBeingAdded(at(1), '2'), slotBeingAdded(at(1, 2), '2')], [2, null], 'taken by another tab meanwhile')
+  for (const raw of [null, '', '0', '5', 'x', '1.5']) assert.equal(slotBeingAdded([], raw), null)
+})
+
+test('each account has its own task sorting on the device', () => {
+  assert.deepEqual(sortKeyMoves('a'), [['syncro-task-sort', 'syncro-task-sort:a'], ['syncro-task-sort-by-workspace', 'syncro-task-sort-by-workspace:a'], ['syncro-task-order-geral', 'syncro-task-order-geral:a']])
+  assert.equal(new Set([...Object.values(sortKeys('a')), ...Object.values(sortKeys('b'))]).size, 6)
 })
 
 for (const name of results) console.log(`PASS ${name}`)

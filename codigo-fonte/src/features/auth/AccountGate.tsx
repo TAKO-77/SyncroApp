@@ -4,6 +4,7 @@ import { supabaseConfigured } from '../../lib/supabase'
 import { startSync, stopSync, type LegacyChoice } from '../../lib/sync/engine'
 import { initAuth, signOut, useAuth } from '../../store/useAuth'
 import { AuthScreen } from './AuthScreen'
+import { OtherAccounts } from './OtherAccounts'
 import { confirmDialog } from '../../store/confirm'
 import { useT } from '../../lib/i18n/useT'
 
@@ -49,7 +50,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   if (!user) return <AuthScreen />
   if (phase.kind === 'error') return <Notice title={t('auth.loadError.title')}>
     <p className="mu">{t('auth.loadError.text')}</p>
-    <div className="auth-links"><button className="btn pri" onClick={() => setAttempt(a => a + 1)}>{t('auth.loadError.retry')}</button><button className="btn ghost" onClick={() => void signOut()}>{t('auth.loadError.signOut')}</button></div>
+    <div className="auth-links"><button className="btn pri" onClick={() => setAttempt(a => a + 1)}>{t('auth.loadError.retry')}</button><button className="btn ghost" onClick={() => void signOut()}>{t('auth.loadError.signOut')}</button><OtherAccounts /></div>
   </Notice>
   if (phase.kind === 'choose') {
     const pick = (choice: LegacyChoice) => { phase.resolve(choice); setPhase({ kind: 'ready' }) }

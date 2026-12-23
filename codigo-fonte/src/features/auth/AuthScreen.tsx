@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
 import { refreshPush } from '../../lib/push'
-import { endSession, setRecovering } from '../../store/useAuth'
+import { cancelAdding, endSession, setRecovering, signOut, switchAccount } from '../../store/useAuth'
+import { confirmDialog } from '../../store/confirm'
+import { isAdding, openAccount, openSlot, readAccounts } from '../../lib/deviceAccounts'
+import { pendingOps } from '../../lib/sync/engine'
+import { OtherAccounts } from './OtherAccounts'
 import { LogoFilter } from '../../components/common'
 import { useT } from '../../lib/i18n/useT'
 import type { MessageKey, Translator } from '../../lib/i18n/translate'
@@ -38,9 +42,12 @@ const TITLES: Record<Mode, MessageKey> = { signin: 'auth.title.signin', signup: 
 const SUBMIT: Record<Mode, MessageKey> = { signin: 'auth.submit.signin', signup: 'auth.submit.signup', confirm: 'auth.submit.confirm', forgot: 'auth.submit.forgot', reset: 'auth.submit.reset' }
 
 export function AuthScreen() {
-  const { t } = useT()
+  const { t, tn } = useT()
   const [mode, setMode] = useState<Mode>('signin')
-  const [email, setEmail] = useState('')
+  const [adding] = useState(isAdding)
+  // An account of this device whose session ended: only it can sign in here, so its unsent changes stay its own.
+  const [returning] = useState(() => { const account = openAccount(); return account?.email ? account : null })
+  const [email, setEmail] = useState(returning?.email ?? '')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -64,6 +71,11 @@ export function AuthScreen() {
     if (mode !== 'reset' && !EMAIL.test(mail)) return setError(t('auth.err.email'))
     if ((mode === 'signin' || mode === 'signup' || mode === 'reset') && password.length < MIN_PASSWORD) return setError(t('auth.err.passwordLength', { n: MIN_PASSWORD }))
     if ((mode === 'confirm' || (mode === 'reset' && !verified)) && !CODE.test(code.trim())) return setError(t('auth.err.code'))
+    const known = mode === 'reset' ? undefined : readAccounts().find(a => a.slot !== openSlot && a.email.toLowerCase() === mail)
+    if (known) {
+      if (await confirmDialog({ title: t('auth.known.title'), message: t('auth.known.text', { email: known.email }), confirmLabel: t('auth.known.open') })) void switchAccount(known.slot)
+      return
+    }
     setBusy(true); setError('')
     // Signing in replaces a reset left half done in another tab.
     if (mode !== 'reset' && mode !== 'forgot') setRecovering(false)
@@ -124,25 +136,35 @@ export function AuthScreen() {
     if (error) setError(describe(t, error)); else setInfo(t('auth.info.resent'))
   }
 
+  const removeAccount = async () => {
+    const pending = returning ? pendingOps(returning.id) : 0
+    if (pending && !await confirmDialog({ title: t('auth.remove.title'), message: tn('settings.signOutPending', pending), confirmLabel: t('auth.remove'), danger: true })) return
+    setBusy(true)
+    void signOut()
+  }
+
   return <main className="auth">
     <LogoFilter />
     <form className="auth-card" onSubmit={submit} noValidate>
       <img className="auth-logo" src={syncroLogo} alt="Syncro" width={607} height={222} />
-      <h2>{t(TITLES[mode])}</h2>
+      <h2>{t(adding && mode === 'signin' ? 'auth.title.add' : TITLES[mode])}</h2>
+      {returning && mode === 'signin' && !info && <p className="mu">{t('auth.returning')}</p>}
       {info && <p className="mu" role="status">{info}</p>}
-      {mode !== 'reset' && <label>{t('auth.email')}<input type="email" value={email} autoComplete="email" required autoFocus disabled={mode === 'confirm'} onChange={e => setEmail(e.target.value)} /></label>}
+      {mode !== 'reset' && <label>{t('auth.email')}<input type="email" value={email} autoComplete="email" required autoFocus={!returning} readOnly={!!returning} disabled={mode === 'confirm'} onChange={e => setEmail(e.target.value)} /></label>}
       {(mode === 'confirm' || (mode === 'reset' && !verified)) && <label>{t('auth.code')}<input value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={10} required autoFocus onChange={e => setCode(e.target.value.replace(/\D/g, ''))} /></label>}
       {(mode === 'signin' || mode === 'signup' || mode === 'reset') && <label>{t(mode === 'reset' ? 'auth.newPassword' : 'auth.password')}<span className="auth-password">
-        <input type={showPassword ? 'text' : 'password'} value={password} minLength={MIN_PASSWORD} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} required onChange={e => setPassword(e.target.value)} />
+        <input type={showPassword ? 'text' : 'password'} value={password} autoFocus={!!returning && mode === 'signin'} minLength={MIN_PASSWORD} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} required onChange={e => setPassword(e.target.value)} />
         <button type="button" className="auth-eye" aria-label={t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')} title={t(showPassword ? 'auth.hidePassword' : 'auth.showPassword')} aria-pressed={showPassword} onClick={() => setShowPassword(v => !v)}><EyeIcon off={showPassword} /></button>
       </span></label>}
       {error && <p className="auth-error" role="alert">{error}</p>}
       <button className="btn pri" type="submit" disabled={busy}>{busy ? t('auth.busy') : t(SUBMIT[mode])}</button>
       <div className="auth-links">
-        {mode === 'signin' && <><button type="button" className="btn ghost" disabled={busy} onClick={() => go('signup')}>{t('auth.submit.signup')}</button><button type="button" className="btn ghost" disabled={busy} onClick={() => go('forgot')}>{t('auth.forgotLink')}</button></>}
+        {mode === 'signin' && <>{!returning && <button type="button" className="btn ghost" disabled={busy} onClick={() => go('signup')}>{t('auth.submit.signup')}</button>}<button type="button" className="btn ghost" disabled={busy} onClick={() => go('forgot')}>{t('auth.forgotLink')}</button></>}
         {mode === 'signup' && <button type="button" className="btn ghost" disabled={busy} onClick={() => go('signin')}>{t('auth.haveAccount')}</button>}
         {(mode === 'confirm' || (mode === 'reset' && !verified)) && <button type="button" className="btn ghost" disabled={busy} onClick={() => void resend()}>{t('auth.resend')}</button>}
         {mode !== 'signin' && mode !== 'signup' && <button type="button" className="btn ghost" disabled={busy} onClick={() => go('signin')}>{t('auth.back')}</button>}
+        {returning && mode === 'signin' && <><button type="button" className="btn ghost" disabled={busy} onClick={() => void removeAccount()}>{t('auth.remove')}</button><OtherAccounts disabled={busy} /></>}
+        {adding && <button type="button" className="btn ghost" disabled={busy} onClick={() => void cancelAdding()}>{t('auth.cancelAdd')}</button>}
       </div>
     </form>
   </main>
