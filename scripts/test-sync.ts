@@ -26,6 +26,7 @@ import { movedOrder, orderByIds, parseOrder, parseSort, parseSortMap, withSort, 
 import { readFileSync } from 'node:fs'
 import { LANGUAGES, languageFromLocales } from '../codigo-fonte/src/lib/i18n/languages.ts'
 import { AREAS, MESSAGES, translator } from '../codigo-fonte/src/lib/i18n/translate.ts'
+import { MAX_ACCOUNTS, latestAccount, parseAccounts, recoveringKey, sessionKey, sessionUser, slotToOpen, withAccount, withoutSlot } from '../codigo-fonte/src/lib/accounts.ts'
 import type { ReminderKind } from '../codigo-fonte/src/lib/reminders.ts'
 
 // Checks the mapping between the local document and the Supabase rows used by the sync engine.
@@ -1454,6 +1455,23 @@ test('the choice of who is notified is saved, merged and dropped when the task m
   applySubtaskEdits(d, parent, [{ id: 'n2', t: 'X', d: false }], [{ id: 'n2', t: 'X', d: false }], '2026-11-01', 's1')
   assert.equal(d.tasks[2].workspaceId, 'geral', 'a private task is never taken along by a shared one with the same id')
   assert.deepEqual([d.tasks[1].workspaceId, d.tasks[1].notify], ['s2', undefined])
+})
+
+test('each account on the device keeps its own session', () => {
+  assert.equal(sessionKey(1), 'syncro-auth', 'the session from before several accounts still opens')
+  assert.equal(recoveringKey(1), 'syncro-recovering')
+  assert.equal(new Set([1, 2, 3, 4].flatMap(s => [sessionKey(s), recoveringKey(s)])).size, MAX_ACCOUNTS * 2)
+  const a = { slot: 1, id: 'a', email: 'a@x.pt', used: 10 }, b = { slot: 2, id: 'b', email: 'b@x.pt', used: 30 }, c = { slot: 4, id: 'c', email: 'c@x.pt', used: 20 }
+  for (const raw of [null, '', '{', 'null', '{}', '[null,1,{"slot":5,"id":"x"},{"slot":1.5,"id":"x"},{"slot":1}]']) assert.deepEqual(parseAccounts(raw), [])
+  assert.deepEqual(parseAccounts(JSON.stringify([a, { ...b, slot: 1 }, { ...a, slot: 3 }, b])), [a, b], 'one account per slot and one slot per account')
+  assert.deepEqual(parseAccounts('[{"slot":2,"id":"b"}]'), [{ slot: 2, id: 'b', email: '', used: 0 }])
+  assert.deepEqual(withAccount([b, c], a), { accounts: [a, b, c], freed: [] })
+  assert.deepEqual(withAccount([a, b], { ...c, slot: 1 }), { accounts: [{ ...c, slot: 1 }, b], freed: [] }, 'another account signed in on the slot')
+  assert.deepEqual(withAccount([a, b], { ...a, slot: 3 }), { accounts: [b, { ...a, slot: 3 }], freed: [1] }, 'signed in twice')
+  assert.deepEqual([latestAccount([a, b, c])?.id, latestAccount(withoutSlot([a, b, c], 2))?.id, latestAccount([])], ['b', 'c', null])
+  assert.deepEqual([slotToOpen([a, b, c], '4', '1'), slotToOpen([a, b, c], '3', '1'), slotToOpen([a, b, c], null, null), slotToOpen([], '2', '3')], [4, 1, 2, 1])
+  assert.deepEqual(sessionUser(JSON.stringify({ access_token: 'x', user: { id: 'a', email: 'a@x.pt' } })), { id: 'a', email: 'a@x.pt' })
+  for (const raw of [null, '{', '{}', '{"user":{}}', '{"user":{"id":1}}']) assert.equal(sessionUser(raw), null)
 })
 
 for (const name of results) console.log(`PASS ${name}`)

@@ -279,6 +279,17 @@ export function flush(): Promise<void> {
   return flushing
 }
 
+/**
+ * Uploads what is waiting before the account closes, for at most `ms`. Returns whether what is still
+ * waiting is saved on this device, to be sent the next time the account opens.
+ */
+export async function settle(ms: number): Promise<boolean> {
+  // The second time takes what was changed while an upload was already running.
+  const uploaded = !navigator.onLine ? undefined : flush().then(() => Object.keys(outbox).length ? flush() : undefined)
+  if (uploaded) await Promise.race([uploaded, new Promise(resolve => setTimeout(resolve, ms))])
+  return !userId || !Object.keys(outbox).length || write(keys(userId).outbox, outbox)
+}
+
 /** Fetches every row changed after `since` (all rows when null). Throws when offline. */
 async function fetchChanges(since: string | null): Promise<{ table: Table; row: Row }[]> {
   const out: { table: Table; row: Row }[] = []

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../../lib/supabase'
 import { refreshPush } from '../../lib/push'
-import { setRecovering } from '../../store/useAuth'
+import { endSession, setRecovering } from '../../store/useAuth'
 import { LogoFilter } from '../../components/common'
 import { useT } from '../../lib/i18n/useT'
 import type { MessageKey, Translator } from '../../lib/i18n/translate'
@@ -53,7 +53,7 @@ export function AuthScreen() {
     if (verified) {
       setVerified(false)
       // Leaving a half-finished reset: drop the session the code opened, so the old password is not silently kept.
-      void supabase.auth.signOut({ scope: 'local' }).catch(() => undefined).finally(() => setRecovering(false))
+      void endSession().finally(() => setRecovering(false))
     }
     setMode(next); setError(''); setInfo(message); setCode(''); setShowPassword(false); if (next !== 'signin' && next !== 'signup') setPassword('')
   }
@@ -65,6 +65,8 @@ export function AuthScreen() {
     if ((mode === 'signin' || mode === 'signup' || mode === 'reset') && password.length < MIN_PASSWORD) return setError(t('auth.err.passwordLength', { n: MIN_PASSWORD }))
     if ((mode === 'confirm' || (mode === 'reset' && !verified)) && !CODE.test(code.trim())) return setError(t('auth.err.code'))
     setBusy(true); setError('')
+    // Signing in replaces a reset left half done in another tab.
+    if (mode !== 'reset' && mode !== 'forgot') setRecovering(false)
     try {
       if (mode === 'signin') {
         const { error } = await supabase.auth.signInWithPassword({ email: mail, password })

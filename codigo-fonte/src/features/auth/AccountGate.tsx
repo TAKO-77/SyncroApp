@@ -16,7 +16,7 @@ function Notice({ title, children }: { title: string; children?: ReactNode }) {
 /** Shows the sign-in screen until there is a user, then loads that user's data before rendering the app. */
 export function AccountGate({ children }: { children: ReactNode }) {
   const { t } = useT()
-  const { ready, user: signedIn, recovering } = useAuth()
+  const { ready, user: signedIn, recovering, leaving } = useAuth()
   // Verifying a reset code already signs in; keep the sign-in screen until the new password is saved.
   const user = recovering ? null : signedIn
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' })
@@ -31,7 +31,7 @@ export function AccountGate({ children }: { children: ReactNode }) {
   }, [user?.id, attempt])
 
   // The logo covers the screen while booting. Auth and data load behind it from the start; what comes next mounts once both are done and the logo has formed, then the logo fades away.
-  const booting = supabaseConfigured && (!ready || (!!user && phase.kind === 'loading'))
+  const booting = supabaseConfigured && (!ready || leaving || (!!user && phase.kind === 'loading'))
   const [landed, setLanded] = useState(!supabaseConfigured)
   const splashRun = useRef(0)
   useLayoutEffect(() => {

@@ -14,6 +14,17 @@ export function removeItem(key: string) {
   try { localStorage.removeItem(key) } catch { /* nothing saved */ }
 }
 
+/** The same, but only for this tab; it survives a reload. */
+export function readTabItem(key: string): string | null {
+  try { return sessionStorage.getItem(key) } catch { return null }
+}
+export function writeTabItem(key: string, value: string) {
+  try { sessionStorage.setItem(key, value) } catch { /* the device's copy is used instead */ }
+}
+export function removeTabItem(key: string) {
+  try { sessionStorage.removeItem(key) } catch { /* nothing saved */ }
+}
+
 export function readJson<T>(key: string, fallback: T): T {
   const raw = readItem(key)
   try { return raw ? JSON.parse(raw) as T : fallback } catch { return fallback }

@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
+import { sessionKey } from './accounts'
+import { openSlot } from './deviceAccounts'
 
 const url = import.meta.env.VITE_SUPABASE_URL?.trim() ?? ''
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? ''
@@ -12,5 +14,5 @@ export const supabaseConfigured = /^https:\/\/\S+$/.test(url) && anonKey.length 
 
 // The anon key is public by design; access is restricted by row level security.
 export const supabase = createClient(supabaseConfigured ? url : 'https://not-configured.invalid', supabaseConfigured ? anonKey : 'not-configured', {
-  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'syncro-auth' },
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: sessionKey(openSlot) },
 })

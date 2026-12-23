@@ -3,8 +3,10 @@ import type { Session } from '@supabase/supabase-js'
 import { supabase, supabaseConfigured } from '../lib/supabase'
 import { cacheKey } from './useStore'
 import { disablePush } from '../lib/push'
-import { clearLocalCopy, flush, pendingOps, rejectedOps, stopSync } from '../lib/sync/engine'
+import { clearLocalCopy, pendingOps, rejectedOps, settle, stopSync } from '../lib/sync/engine'
 import { readItem, readJson, removeItem, writeJson } from '../lib/storage'
+import { recoveringKey, sessionKey, sessionUser } from '../lib/accounts'
+import { ACCOUNTS_KEY, forgetOpenAccount, openSlot, readAccounts, recordAccount } from '../lib/deviceAccounts'
 
 interface AuthUser { id: string; email: string }
 interface AuthState {
@@ -14,62 +16,126 @@ interface AuthState {
   offline: boolean
   /** True while a password reset has verified its code but not yet saved the new password: the sign-in screen stays up. */
   recovering: boolean
+  /** True while the open account is closing; the page reloads right after. */
+  leaving: boolean
 }
 
-const LAST_USER_KEY = 'syncro-last-user'
-export const useAuth = create<AuthState>(() => ({ ready: !supabaseConfigured, user: null, offline: false, recovering: false }))
+export const useAuth = create<AuthState>(() => ({ ready: !supabaseConfigured, user: null, offline: false, recovering: false, leaving: false }))
+
+/** The key used before the device had a list of accounts. */
+const OLD_LAST_USER_KEY = 'syncro-last-user'
+const SESSION_KEY = sessionKey(openSlot)
 /** Also kept on disk: a reset left half done must not open the app with the old password after a restart. */
-const RECOVERING_KEY = 'syncro-recovering'
+const RECOVERING_KEY = recoveringKey(openSlot)
 export function setRecovering(recovering: boolean) {
   if (recovering) writeJson(RECOVERING_KEY, true); else removeItem(RECOVERING_KEY)
   useAuth.setState({ recovering })
+  const { user } = useAuth.getState()
+  if (user) remember(user)
 }
 
 const toUser = (s: Session | null): AuthUser | null => s?.user ? { id: s.user.id, email: s.user.email ?? '' } : null
-function remember(user: AuthUser | null) {
-  if (user) writeJson(LAST_USER_KEY, user); else removeItem(LAST_USER_KEY)
+
+// The last account this page had open.
+let pageUser: AuthUser | null = null
+/** The session events repeat on every focus and refresh, so the list is only written when the account changes. */
+function remember(user: AuthUser) {
+  if (useAuth.getState().recovering) return
+  const known = pageUser?.id === user.id && readAccounts().some(a => a.slot === openSlot && a.id === user.id && a.email === user.email)
+  pageUser = user
+  if (!known) recordAccount(user)
 }
-function lastUserWithCache(): AuthUser | null {
-  const user = readJson<AuthUser | null>(LAST_USER_KEY, null)
+function savedUserWithCache(): AuthUser | null {
+  const user = sessionUser(readItem(SESSION_KEY))
   return user && readItem(cacheKey(user.id)) ? user : null
+}
+
+/** Loads the page again, with the start-up logo on screen until it goes. */
+function reload() {
+  useAuth.setState({ leaving: true })
+  location.reload()
+}
+
+const atMost = (ms: number, work: Promise<unknown>) => Promise.race([work, new Promise(resolve => setTimeout(resolve, ms))])
+
+/**
+ * Ends the open session on this device, even when the server can't be reached. Only give a time limit
+ * when the page reloads next: a late answer would end a session started meanwhile.
+ */
+export async function endSession(ms?: number) {
+  const ended = navigator.onLine ? supabase.auth.signOut({ scope: 'local' }).catch(() => undefined) : Promise.resolve()
+  await (ms === undefined ? ended : atMost(ms, ended))
+  // The client keeps the session when it is expired and can't be refreshed, and would open it again later.
+  removeItem(SESSION_KEY)
+  useAuth.setState({ user: null, offline: false })
 }
 
 let started = false
 export function initAuth() {
   if (started || !supabaseConfigured) return
   started = true
+  removeItem(OLD_LAST_USER_KEY)
+  const interrupted = readJson<boolean>(RECOVERING_KEY, false)
+  if (interrupted) useAuth.setState({ recovering: true })
   supabase.auth.onAuthStateChange((event, session) => {
-    if (event === 'INITIAL_SESSION') return
+    const { leaving, recovering } = useAuth.getState()
+    if (event === 'INITIAL_SESSION' || leaving) return
     const user = toUser(session)
-    if (event === 'SIGNED_OUT') remember(null)
-    else if (user) remember(user)
+    // Another tab is resetting a password: its session is not for use until the new one is saved.
+    if (user && !recovering && readJson<boolean>(RECOVERING_KEY, false)) return
+    // Another account took this slot, here or in another tab: start clean, so nothing of the previous one is still running.
+    if (user && pageUser && pageUser.id !== user.id && !recovering) { reload(); return }
+    if (user) remember(user)
     useAuth.setState({ ready: true, user, offline: false })
   })
-  // A reset interrupted after its code was accepted: end the session the code opened before reading it.
-  const interrupted = readJson<boolean>(RECOVERING_KEY, false)
-    ? supabase.auth.signOut({ scope: 'local' }).catch(() => undefined).then(() => { remember(null); removeItem(RECOVERING_KEY) })
-    : Promise.resolve()
-  void interrupted.then(() => supabase.auth.getSession()).then(({ data, error }) => {
-    const user = toUser(data.session)
-    if (user) { remember(user); useAuth.setState({ ready: true, user, offline: false }); return }
-    // Without a connection the stored session cannot be refreshed; keep working from the cache.
-    const last = error ? lastUserWithCache() : null
-    useAuth.setState({ ready: true, user: last, offline: !!last })
+  addEventListener('storage', e => {
+    const { user, leaving, recovering } = useAuth.getState()
+    if (leaving || recovering) return
+    // Signed out in another tab.
+    if (e.key === SESSION_KEY && e.newValue === null && user) useAuth.setState({ user: null, offline: false })
+    if (e.key !== ACCOUNTS_KEY) return
+    const accounts = readAccounts()
+    if (accounts.length && !accounts.some(a => a.slot === openSlot)) reload()
   })
+  void open(interrupted)
 }
 
+const END_SESSION_WAIT_MS = 5000
+
+async function open(interrupted: boolean) {
+  // A reset interrupted after its code was accepted: end the session the code opened before reading it.
+  if (interrupted) { await endSession(END_SESSION_WAIT_MS); removeItem(RECOVERING_KEY); reload(); return }
+  // Without a connection the client keeps trying to refresh an expired session for a while; open the local copy meanwhile.
+  const saved = navigator.onLine ? null : savedUserWithCache()
+  if (saved) { remember(saved); useAuth.setState({ ready: true, user: saved, offline: true }) }
+  const { data, error } = await supabase.auth.getSession()
+  if (useAuth.getState().leaving) return
+  const user = toUser(data.session)
+  if (user) { remember(user); useAuth.setState({ ready: true, user, offline: false }); return }
+  // The stored session could not be refreshed; keep working from the cache.
+  const last = error ? savedUserWithCache() : null
+  if (last) remember(last)
+  useAuth.setState({ ready: true, user: last, offline: !!last })
+}
+
+const SIGN_OUT_WAIT_MS = 10000
+
+/** Signs the open account out of this device and reloads into the most recent of the others, or the sign-in screen. */
 export async function signOut() {
-  // While the session still allows it: this device must stop receiving this account's reminders.
   const id = useAuth.getState().user?.id
   // Still signed in here, so queued changes can be sent first.
-  await flush().catch(() => undefined)
-  await disablePush().catch(() => undefined)
-  remember(null)
-  await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined)
-  useAuth.setState({ user: null, offline: false })
-  if (!id) return
-  const keep = pendingOps(id) > 0 || rejectedOps(id) > 0
-  // Stop the engine first so a running pull or check cannot write the keys again.
-  stopSync()
-  if (!keep) clearLocalCopy(id)
+  await settle(SIGN_OUT_WAIT_MS)
+  // While the session still allows it: this device must stop receiving this account's reminders.
+  const others = readAccounts().some(a => a.slot !== openSlot)
+  await atMost(SIGN_OUT_WAIT_MS, disablePush(others).catch(() => undefined))
+  useAuth.setState({ leaving: true })
+  await endSession(END_SESSION_WAIT_MS)
+  if (id) {
+    const keep = pendingOps(id) > 0 || rejectedOps(id) > 0
+    // Stop the engine first so a running pull or check cannot write the keys again.
+    stopSync()
+    if (!keep) clearLocalCopy(id)
+  }
+  forgetOpenAccount()
+  location.reload()
 }

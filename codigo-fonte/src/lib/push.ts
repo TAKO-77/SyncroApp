@@ -50,14 +50,23 @@ export async function enablePush() {
   }
 }
 
-/** Stops this device's reminders. Should the row remain, the server removes it when the push service reports it gone. */
-export async function disablePush() {
+const REMOVE_WAIT_MS = 5000
+
+/** Stops this device's reminders. Should the row remain, the server removes it when the push service reports it gone.
+ * `keepDevice` only stops this account, so the next one to open can register the same subscription. */
+export async function disablePush(keepDevice = false) {
   if (!supported()) return
   const subscription = (await currentSubscription())?.subscription
   if (!subscription) return
   const endpoint = subscription.endpoint
+  const removeRow = () => supabase.from('push_subscriptions').delete().eq('endpoint', endpoint).select('endpoint')
+  if (keepDevice && navigator.onLine) {
+    const removed = await Promise.race([removeRow(), new Promise<null>(resolve => setTimeout(() => resolve(null), REMOVE_WAIT_MS))])
+    if (removed?.data?.length) return
+    // The row may still be there, so the device stops receiving altogether.
+  }
   await subscription.unsubscribe()
-  const { error } = await supabase.from('push_subscriptions').delete().eq('endpoint', endpoint)
+  const { error } = await removeRow()
   if (error) throw error
 }
 
